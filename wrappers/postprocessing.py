@@ -441,8 +441,8 @@ def write_combined_outputs(combined, obs_date, throughput_file, plot=True):
     ssc_file = combined['exp']['ssc']['file']
     out_dir = processed_data_dir / obs_date
     out_dir.mkdir(parents=True, exist_ok=True)
-    out_2d = out_dir / f'{obs_date}.reduced.postprocessed.fits'
-    out_1d = out_dir / f'{obs_date}.reduced.postprocessed_1Dspec.fits'
+    out_2d = out_dir / f'{obs_date}.reduced.postproc.fits'
+    out_1d = out_dir / f'{obs_date}.reduced.postproc_1Dspec.fits'
 
     # 2D product (row-stacked spectra + cube)
     write_postprocessed_fits(combined, str(out_2d), throughput_file=throughput_file)
