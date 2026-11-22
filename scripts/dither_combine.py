@@ -22,7 +22,7 @@ plot_dither_dir = plot_dir / 'combined_dithers'
 os.makedirs(plot_dither_dir, exist_ok=True)
 
 # cube-reconstruction parameters (from Version_3/parameters_file.txt)
-ASTROMETRY_FILE = data_dir / 'IFU' / 'NIRWALS_obj_bundle_IFU_astrom.csv'
+ASTROMETRY_FILE = data_dir / 'IFU' / 'obj_bundle_layout.csv'
 DITHER_OFFSETS_FILE = data_dir / 'IFU' / 'dither_pattern.csv'  # users need to edit this file directly for a different dither pattern
 
 INPUT_GRID_DIMS = (25, 35)     # on-sky extent (arcsec) the astrometry positions are defined against
@@ -48,7 +48,9 @@ def load_astrometry(astrometry_file=ASTROMETRY_FILE):
     """
     Base on-sky (X_arcsec, Y_arcsec) fiber positions, one row per object fiber.
     """
-    return pd.read_csv(astrometry_file)
+    astrometry = pd.read_csv(astrometry_file)
+    astrometry.columns = ['Slit_num', 'VB_num', 'IFU_FIBER_ID', 'IFU_FIBER_ID_dup', 'Row', 'Column', 'X_arcsec', 'Y_arcsec']
+    return astrometry
 
 
 def load_dither_offsets(offsets_file=DITHER_OFFSETS_FILE):
