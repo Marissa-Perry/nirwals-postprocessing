@@ -289,7 +289,7 @@ def get_throughput_file(sci_exposures, args, plot=True):
             f'No {specphot_name} exposure on {args.specphot_date} matches the science grating angle '
             f'{round(sci_exposures[0]["grating_angle"], 1)}.'
         )
-    specphot_exp = matches[-1]
+    specphot_exp = matches[0]
     print()
     print('----------')
     print('SPEC-PHOT')
