@@ -1,7 +1,11 @@
+# thresholds for the positional flags
+TELL_MIN = 0.80      # TELLURIC below this transmission
+SKY_NSIG = 5.0      # SKYLINE where sky > median + SKY_NSIG * MAD
+
 MASKBITS = {
     'BADPIX':      (1, 'no valid extraction (reduced MASK)'),
     'SKYLINE':     (2, 'strong OH sky line (informational; elevated sky shot noise)'),
-    'TELLURIC': (4, 'telluric transmission < 0.6'),
+    'TELLURIC': (4, f'telluric transmission < {TELL_MIN:g}'),
     'DONOTUSE':    (8, 'do not use for analysis (= BADPIX or TELLURIC)'),
 }
 
@@ -13,10 +17,6 @@ MASK_DONOTUSE = MASKBITS['DONOTUSE'][0]
 
 # bits that DONOTUSE is built from
 DONOTUSE_BITS = MASK_BADPIX | MASK_LOWTELL
-
-# thresholds for the positional flags
-TELL_MIN = 0.80      # TELLURIC below this transmission
-SKY_NSIG = 5.0      # SKYLINE where sky > median + SKY_NSIG * MAD
 
 
 def write_maskbits_header(header):
