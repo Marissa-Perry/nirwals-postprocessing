@@ -139,8 +139,8 @@ def to_schmidt_kaler_type(sp_type, valid=SCHMIDT_KALER_TYPES):
 
 def fit_telluric_star_model(star_flux, star_wave, star_ivar, star_gpm, star_props, airmass, exptime,
                             resln_guess, resln_frac_bounds, telgridfile=TELLPCA_FILE,
-                            polyorder=8, sn_clip=30.0, maxiter=3, pix_shift_bounds=(-10.0, 10.0),
-                            pix_stretch_bounds=(0.95, 1.05), hydrogen_mask_wid=35., disp=False, std_spec=None):
+                            polyorder=8, sn_clip=30.0, maxiter=3, pix_shift_bounds=(-2.0, 2.0),
+                            pix_stretch_bounds=(0.997, 1.003), hydrogen_mask_wid=35., disp=False, std_spec=None):
     '''
     Fit PypeIt's star object model + telluric transmission to a standard star.
     Uses pypeit.core.telluric.star_telluric method, but with arrays instead of a spec1dfile.
@@ -228,7 +228,7 @@ def fit_telluric_star_model(star_flux, star_wave, star_ivar, star_gpm, star_prop
 def fit_telluric_poly_model(star_flux, star_wave, star_ivar, star_gpm, airmass, exptime,
                             resln_guess, resln_frac_bounds, telgridfile=TELLPCA_FILE, 
                             polyorder=8, sn_clip=30.0, maxiter=3,
-                            pix_shift_bounds=(-10.0, 10.0), pix_stretch_bounds=(0.95, 1.05), func='legendre', 
+                            pix_shift_bounds=(-2.0, 2.0), pix_stretch_bounds=(0.997, 1.003), func='legendre',
                             model='exp', z_obj=0.0, mask_lyman_a=False, disp=False):
     '''
     Fit PypeIt's polynomial object model + telluric transmission to a spectrum
@@ -361,12 +361,16 @@ def plot_star_telluric_model_fit(star_wave, star_flux, fit, obj_dict, star_sigma
     ax1.step(wave_m, star_model, where='mid', color='grey', alpha=0.9, lw=1.5, ls='dashed', label=r'star model', zorder=2)
     ax1.step(wave_m, full_model, where='mid', color='#6399bb', lw=1.2, label=r'star $\times$ tellurics (full model)', zorder=3)
     ax1.set_ylabel('counts / s', fontsize=13, labelpad=15)
-    kept = star_wave[clip_edges_mask(star_wave)]   # final product trims these edges off -- don't let them dominate the view
+    keep = clip_edges_mask(star_wave)
+    kept = star_wave[keep]
     ax1.set_xlim(kept.min(), kept.max())
     if ylim is not None:
         ax1.set_ylim(*ylim)
     else:
-        ax1.set_ylim(min(full_model) * 0.99, max(star_model) * 1.05)
+        # y range from the observed star within the kept wavelengths (model can blow up at the edges)
+        lo, hi = np.nanpercentile(star_flux[keep], [0.5, 99.5])
+        pad = 0.1 * (hi - lo)
+        ax1.set_ylim(lo - pad, hi + pad)
     ax1.legend(fontsize=10, loc='lower left')
     # ax1.text(0.02, 0.92, 'masked H recombination lines', transform=ax1.transAxes, fontsize=9, color='0.3')
 
@@ -428,12 +432,16 @@ def plot_poly_telluric_model_fit(star_wave, star_flux, fit, obj_dict, star_sigma
     ax1.step(wave_m, poly_model, where='mid', color='grey', lw=1.2, ls='dashed', label=r'polynomial model', zorder=2)
     ax1.step(wave_m, full_model, where='mid', color='#6399bb', lw=1.2, label=r'poly $\times$ tellurics (full model)', zorder=3)
     ax1.set_ylabel('counts / s', fontsize=13, labelpad=15)
-    kept = star_wave[clip_edges_mask(star_wave)]   # final product trims these edges off -- don't let them dominate the view
+    keep = clip_edges_mask(star_wave)
+    kept = star_wave[keep]
     ax1.set_xlim(kept.min(), kept.max())
     if ylim is not None:
         ax1.set_ylim(*ylim)
     else:
-        ax1.set_ylim(min(full_model) * 0.99, max(poly_model) * 1.05)
+        # y range from the observed spectrum within the kept wavelengths (model can blow up at the edges)
+        lo, hi = np.nanpercentile(star_flux[keep], [0.5, 99.5])
+        pad = 0.1 * (hi - lo)
+        ax1.set_ylim(lo - pad, hi + pad)
     ax1.legend(fontsize=10, loc='upper right')
     # if has_masked:
     #     ax1.text(0.02, 0.92, 'masked H recombination lines', transform=ax1.transAxes, fontsize=9, color='0.3')

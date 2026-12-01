@@ -180,7 +180,7 @@ def plot_throughput_validation(result, obj_dict, savepath=plot_flux_cal_dir, obs
     ax1.step(r['wave'], rflux_cut, where='mid', color='#6399bb',  lw=0.8, linestyle='dashed', label='reference (Rayner+2009)')
 
     ax1.set_ylabel('Flux [J/pixel]', fontsize=12, labelpad=15)
-    ax1.set_ylim(min(rflux_cut) * 0.99, max(rflux_cut) * 1.005)
+    ax1.set_ylim(min(rflux_cut) * 0.99, max(rflux_cut) * 0.99)
     ax1.tick_params(axis='both', labelsize=8)
     ax1.legend(fontsize=9, loc='lower left')
     ax1.set_title(r['std_name'].replace('HD-', 'HD '), fontsize=12, pad=12)
