@@ -34,7 +34,7 @@ RLIM_PIXELS = 1.5 / OUT_ARCSEC_PER_PIXEL
 
 # clipping edges of data
 CLIP_WAVE_BLUE_RANGE = 100  # [A]
-CLIP_WAVE_RED_RANGE = 50   # [A]
+CLIP_WAVE_RED_RANGE = 150   # [A]
 
 
 def clip_edges_mask(wave, blue_wav_clip=CLIP_WAVE_BLUE_RANGE, red_wav_clip=CLIP_WAVE_RED_RANGE):
@@ -88,7 +88,7 @@ def combine_dithers(per_exposure_results, astrometry_file=ASTROMETRY_FILE, offse
             raise ValueError('Exposures have different wavelength grids -- resample onto a common grid before combining.')
 
     all_flux, all_sigma, all_x, all_y, all_expidx = [], [], [], [], []
-    all_mask, all_skycorr, exposure_ids, obsinfo = [], [], [], []
+    all_mask, all_gpcnt, all_skycorr, exposure_ids, obsinfo = [], [], [], [], []
     for e, result in enumerate(per_exposure_results):
         if e in offsets.index:
             x_off, y_off, flux_scale = offsets.loc[e, ['X_offset', 'Y_offset', 'flux_scale']]
@@ -111,7 +111,9 @@ def combine_dithers(per_exposure_results, astrometry_file=ASTROMETRY_FILE, offse
         all_y.append(astrometry['Y_arcsec'].values[idx] + y_off)
         all_expidx.append(np.full(n_fibers, e, dtype=np.int16))   # which exposure each fiber row is from
         exposure_ids.append(result['exp']['exposure_id'])
-        all_mask.append(result['mask'])                           # gpcnt bad-pixel mask (never flux-scaled)
+        all_mask.append(result['mask'])                           # quality bitmask (never flux-scaled)
+        if result.get('gpcnt') is not None:
+            all_gpcnt.append(result['gpcnt'])                     # good detector pixels per fiber aperture
         if result.get('skycorr') is not None:
             all_skycorr.append(result['skycorr'])                 # sky-correction term (cs - ss), unscaled
         obsinfo.append(result['obsinfo'])
@@ -123,6 +125,7 @@ def combine_dithers(per_exposure_results, astrometry_file=ASTROMETRY_FILE, offse
     exposure_idx = np.concatenate(all_expidx)
     mask_all = np.concatenate(all_mask, axis=0)
     skycorr = np.concatenate(all_skycorr, axis=0) if len(all_skycorr) == len(per_exposure_results) else None
+    gpcnt_all = np.concatenate(all_gpcnt, axis=0) if len(all_gpcnt) == len(per_exposure_results) else None
 
     core_x_pixels, core_y_pixels, core_diam_pixels = cube_ifu.change_coords(
         x_arcsec + input_grid_dims[0] / 2., y_arcsec + input_grid_dims[1] / 2., diam_cores_arcsec,
@@ -157,6 +160,8 @@ def combine_dithers(per_exposure_results, astrometry_file=ASTROMETRY_FILE, offse
     # single-curve products (per night, same across exposures) -- add only if present
     if skycorr is not None:
         combined['skycorr'] = skycorr
+    if gpcnt_all is not None:
+        combined['gpcnt_all'] = gpcnt_all
     if first.get('tellcorr') is not None:
         combined['tellcorr'] = first['tellcorr']
     if first.get('specres') is not None:

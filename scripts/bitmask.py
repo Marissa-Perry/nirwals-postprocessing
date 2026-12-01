@@ -1,5 +1,5 @@
 MASKBITS = {
-    'BADPIX':      (1, 'pixel flagged in the reduced bad-pixel mask'),
+    'BADPIX':      (1, 'no valid extraction (reduced MASK)'),
     'SKYLINE':     (2, 'strong OH sky line (informational; elevated sky shot noise)'),
     'TELLURIC': (4, 'telluric transmission < 0.6'),
     'DONOTUSE':    (8, 'do not use for analysis (= BADPIX or TELLURIC)'),

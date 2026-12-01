@@ -73,7 +73,7 @@ def obsinfo_hdu(rows):
 # ----- 2D post-processed product (row-stacked spectra + cube) --------------- #
 def write_postprocessed_fits(combined, out_file, throughput_file=None):
     """
-    Write the 2D product: PRIMARY, FLUX, IVAR, MASK, WAVE, SPECRES,
+    Write the 2D product: PRIMARY, FLUX, IVAR, MASK, GPCNT, WAVE, SPECRES,
     OBSINFO, XPOS, YPOS, SKYCORR, TELLCORR, FLUXCAL, CUBE, CUBE_IVAR.
     Wavelength-axis arrays are edge-clipped; extensions absent in `combined` are skipped.
     """
@@ -111,30 +111,34 @@ def write_postprocessed_fits(combined, out_file, throughput_file=None):
     if has_mask:
         hdus.append(mask_hdu(combined['mask_all'][:, keep]))
 
-    # 4 WAVE
+    # 4 GPCNT
+    if combined.get('gpcnt_all') is not None:
+        hdus.append(stamp(fits.ImageHDU(combined['gpcnt_all'][:, keep].astype(np.float32), name='GPCNT'), 'good detector pixels in each fiber aperture (0 = unusable)'))
+
+    # 5 WAVE
     hdus.append(stamp(fits.ImageHDU(wave.astype(np.float64), name='WAVE'), 'wavelength vector in units of A', ref.get('CUNIT1', 'Angstrom')))
 
-    # 5 SPECRES
+    # 6 SPECRES
     if combined.get('specres') is not None:
         hdus.append(stamp(fits.ImageHDU(np.asarray(combined['specres'])[keep].astype(np.float32), name='SPECRES'), 'median spectral resolution (R)'))
 
-    # 6 OBSINFO
+    # 7 OBSINFO
     if combined.get('obsinfo'):
         hdus.append(obsinfo_hdu(combined['obsinfo']))
 
-    # 7 XPOS / 8 YPOS
+    # 8 XPOS / 9 YPOS
     hdus.append(stamp(fits.ImageHDU(combined['x_arcsec'].astype(np.float32), name='XPOS'), 'fiber X-position relative to IFU center', 'arcsec'))
     hdus.append(stamp(fits.ImageHDU(combined['y_arcsec'].astype(np.float32), name='YPOS'), 'fiber Y-position relative to IFU center', 'arcsec'))
 
-    # 9 SKYCORR
+    # 10 SKYCORR
     if combined.get('skycorr') is not None:
         hdus.append(stamp(fits.ImageHDU(combined['skycorr'][:, keep].astype(np.float32), name='SKYCORR'), 'subtracted sky emission', bunit))
 
-    # 10 TELLCORR
+    # 11 TELLCORR
     if combined.get('tellcorr') is not None:
         hdus.append(stamp(fits.ImageHDU(np.asarray(combined['tellcorr'])[keep].astype(np.float32), name='TELLCORR'), 'telluric transmission correction'))
 
-    # 11 FLUXCAL (throughput curve interpolated onto WAVE)
+    # 12 FLUXCAL (throughput curve interpolated onto WAVE)
     if throughput_file is not None:
         try:
             t = pd.read_csv(throughput_file)
@@ -144,7 +148,7 @@ def write_postprocessed_fits(combined, out_file, throughput_file=None):
         except Exception as e:
             print(f'  FLUXCAL: could not read throughput {throughput_file} ({e})')
 
-    # 12 CUBE / 13 CUBE_IVAR
+    # 13 CUBE / 14 CUBE_IVAR
     cube = fits.ImageHDU(combined['cube'][keep].astype(np.float32), name='CUBE')
     cube.header['EXTDESC'] = ('3d data cube (all exposures combined)', 'extension contents')
     cube.header['BUNIT'] = bunit
@@ -156,9 +160,9 @@ def write_postprocessed_fits(combined, out_file, throughput_file=None):
 
 # ----- 1D co-added product -------------------------------------------------- #
 
-def write_1d_fits(template_file, wave, flux, sigma, out_file, throughput_file, mask=None):
+def write_1d_fits(template_file, wave, flux, sigma, out_file, throughput_file, mask=None, gpcnt=None):
     """
-    Write the 1D co-add: PRIMARY, FLUX, IVAR, MASK, WAVE, SPECRES
+    Write the 1D co-add: PRIMARY, FLUX, IVAR, MASK, GPCNT, WAVE, SPECRES
     IVAR is zeroed at DONOTUSE.
     """
     wave = np.asarray(wave, np.float64)
@@ -195,12 +199,16 @@ def write_1d_fits(template_file, wave, flux, sigma, out_file, throughput_file, m
         if 'CUNIT1' in fx.header:
             wv.header['BUNIT'] = (fx.header['CUNIT1'], 'wavelength unit')
 
-        # order: PRIMARY, FLUX, IVAR, MASK, WAVE, SPECRES
+        # order: PRIMARY, FLUX, IVAR, MASK, GPCNT, WAVE, SPECRES
         out = [pri, fx, iv]
         if mask is not None:
             mh = mask_hdu(mask)
             copy_wcs(mh.header, fx.header)
             out.append(mh)
+        if gpcnt is not None:
+            gh = stamp(fits.ImageHDU(np.asarray(gpcnt, np.float32), name='GPCNT'), 'good detector pixels summed over the co-added fibers')
+            copy_wcs(gh.header, fx.header)
+            out.append(gh)
         out.append(wv)
 
         if 'SPECRES' in names and tpl_wave is not None:

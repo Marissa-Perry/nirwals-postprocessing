@@ -392,7 +392,7 @@ def process_single_exposure(sci_exp, exposures, telluric_fit, throughput_file=No
 
     return {'wave': wave, 'flux': flux, 'sigma': sigma,
             'exp': sci_exp, 'ifu_id': ifu_ids,
-            'mask': bitmask, 'skycorr': skycorr, 'tellcorr': tellcorr,
+            'mask': bitmask, 'gpcnt': ssc.get('gpcnt'), 'skycorr': skycorr, 'tellcorr': tellcorr,
             'specres': specres, 'obsinfo': obsinfo}
 
 
@@ -456,9 +456,11 @@ def write_combined_outputs(combined, obs_date, throughput_file, plot=True):
         wl_bits[(or_bits & MASK_LOWTELL) != 0] |= MASK_LOWTELL
     wl_bits[ngood_1d == 0] |= MASK_BADPIX
     wl_bits[(wl_bits & (MASK_BADPIX | MASK_LOWTELL)) != 0] |= MASK_DONOTUSE
+    # good detector pixels summed over the co-added fibers of all exposures
+    gpcnt_1d = np.sum(combined['gpcnt_all'][inside], axis=0)[keep] if combined.get('gpcnt_all') is not None else None
     write_1d_fits(template_file=ssc_file, wave=combined['wave'][keep],
                   flux=flux_1d[keep], sigma=sigma_1d[keep],
-                  out_file=str(out_1d), throughput_file=throughput_file, mask=wl_bits[keep])
+                  out_file=str(out_1d), throughput_file=throughput_file, mask=wl_bits[keep], gpcnt=gpcnt_1d)
 
     print(f'\n\nwrote {out_2d}')
     print(f'wrote {out_1d}', end='\n\n')
@@ -473,7 +475,7 @@ def parse_args():
 
     p.add_argument('--telluric-standard-date', default=None,
                     help='YYYYMMDD a telluric-standard star was observed on (same night as obs_date if equal to it). Omit to fit the science target\'s own spectrum instead.')
-    p.add_argument('--telluric-standard-polyorder', type=int, default=10,
+    p.add_argument('--telluric-standard-polyorder', type=int, default=8,
                     help='Continuum polynomial order for the star-model telluric fit.')
     p.add_argument('--target-polyorder', type=int, default=3,
                     help='Continuum polynomial order for the poly-model telluric fit, used when no telluric standard is given.')

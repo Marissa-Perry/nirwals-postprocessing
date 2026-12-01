@@ -183,8 +183,8 @@ def exposure_dict(filepath, product_type='science'):
         else:
             d['ra'], d['dec'] = None, None
 
-        # per-pixel arrays: IVAR/MASK/SKYCORR (new) plus legacy ERR/GPCNT
-        for ext in ('IVAR', 'MASK', 'SKYCORR', 'ERR', 'GPCNT'):
+        # per-pixel arrays: IVAR/MASK/GPCNT/SKYCORR plus legacy ERR
+        for ext in ('IVAR', 'MASK', 'GPCNT', 'SKYCORR', 'ERR'):
             if ext in ext_names:
                 d[ext.lower()] = hdul[ext].data
                 d[ext.lower() + '_header'] = hdul[ext].header
