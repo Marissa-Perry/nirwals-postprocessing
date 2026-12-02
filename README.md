@@ -4,7 +4,7 @@ Postprocessing steps for reduced NIRWALS observations from SALT:
 - atmospheric absorption (telluric) correction
 - flux calibration
 - 1D spectra product
-    - selects on IFU fibers with SNR>3 for each dithered exposure (if any) and averages across them.
+    - selects on IFU fibers with SNR>3 (or the N brightest fibers, with `--n-coadd-fibers N`) for each dithered exposure (if any) and averages across them.
 - 2D fiber data product
     - dithered observations (if any) are stacked as additional rows.
 - 3D data cube product
@@ -44,6 +44,7 @@ Description of optional arguments:
 - `--telluric-standard-date YYYYMMDD`: a reduced telluric-standard observation used to derive the telluric correction with a PypeIt star-model fit. If omitted, the telluric correction is instead fit directly to the science target's own spectrum with PypeIt's poly-model fit.
 - `--specphot-date YYYYMMDD`: a reduced spectrophotometric-standard observation used for flux calibration. If omitted, flux calibration is skipped.
 - `--no-dithers`: Skips the dither combining step. Science target is auto-identified based on the highest exposure time. If there is more than one of these exposures, only the first is used.
+- `--n-coadd-fibers N`: Co-add the N brightest fibers of each exposure for the 1D spectrum. If omitted, fibers with median SNR>3 are co-added.
 - `--telluric-standard-polyorder`: Continuum polynomial order for the star-model telluric fit.
 - `--specphot-polyorder`: Continuum polynomial order for the star-model telluric fit (for stellar template, using its Rayner+2009 reference spectrum).
 - `--target-polyorder`: Continuum polynomial order for the poly-model telluric fit, used when no telluric standard is given.

@@ -7,10 +7,10 @@ from datetime import datetime
 
 from ..scripts.get_NIRWALS_DRP_products import (get_reduced_exposures, get_reduced_spectra, plot_science_reduction_results, plot_ext_spectra_dir)
 from ..scripts.telluric_correction import (query_star_properties, rayner_std_spec, fit_telluric_star_model, fit_telluric_poly_model, apply_telluric_model, plot_star_telluric_model_fit, plot_poly_telluric_model_fit, plot_telluric_correction, plot_tell_corr_dir)
-from ..scripts.flux_calibration import (compute_throughput, save_throughput, same_night_throughput, flux_calibrate_exposure, plot_throughput_fit, plot_throughput_validation, plot_flux_calibration, processed_data_dir, plot_flux_cal_dir)
+from ..scripts.flux_calibration import (compute_throughput, save_throughput, same_night_throughput, plot_specphot_throughput, flux_calibrate_exposure, plot_throughput_validation, plot_flux_calibration, processed_data_dir, plot_flux_cal_dir)
 from ..scripts.dither_combine import (combine_dithers, plot_fiber_map, plot_cube_image, plot_coadded_spectrum, clip_edges_mask)
 from ..scripts.data_products import write_postprocessed_fits, write_1d_fits
-from ..scripts.fiber_coadd import (select_fibers_by_peak_snr, coadd_fibers, half_light_radius_rough_estimate, coadd_fibers_averaged, select_snr_fibers, plot_fiber_selection, plot_cumulative_flux_coadd)
+from ..scripts.fiber_coadd import (select_fibers_by_peak_snr, coadd_fibers, half_light_radius_rough_estimate, coadd_fibers_averaged, select_snr_fibers, select_brightest_fibers, plot_fiber_selection, plot_cumulative_flux_coadd)
 from ..scripts.bitmask import (MASK_BADPIX, MASK_SKYLINE, MASK_LOWTELL, MASK_DONOTUSE, DONOTUSE_BITS, TELL_MIN, SKY_NSIG)
 
 # ----------------------------------------------------------------------
@@ -326,7 +326,6 @@ def get_throughput_file(sci_exposures, args, plot=True):
     throughput_result = compute_throughput(spec_phot_obs=specphot_exp, spec_phot_name=specphot_name)
 
     if plot:
-        plot_throughput_fit(throughput_result, specphot_exp, obs_date=args.obs_date, show=False)
         plot_throughput_validation(throughput_result, specphot_exp, obs_date=args.obs_date, show=False)
         plot_fiber_selection(specphot_exp['flux'], throughput_result['fibers'], specphot_exp,
                              label=f"{throughput_result['completeness']:.0%} completeness", savepath=plot_flux_cal_dir,
@@ -415,10 +414,11 @@ def output_paths(ssc_file, obs_date, suffixes):
     return [outdir / basename.replace('ssc.fits', suffix) for suffix in suffixes]
 
 
-def write_combined_outputs(combined, obs_date, throughput_file, plot=True):
+def write_combined_outputs(combined, obs_date, throughput_file, n_coadd_fibers=None, plot=True):
     """
     Write the combined data product (per-fiber spectra as the primary product,
     cube as a secondary) plus a quick-look 1D.
+    n_coadd_fibers: co-add this many brightest fibers per exposure instead of those with median SNR > 3.
     """
     x, y = combined['x_arcsec'], combined['y_arcsec']
 
@@ -430,11 +430,16 @@ def write_combined_outputs(combined, obs_date, throughput_file, plot=True):
     # print(f"\n{extract_info['method']}: centre=({cx:.1f}, {cy:.1f}) arcsec, R_eff={reff:.1f}\", {combined['n_dither']} exposures, {extract_info['n_fibers']} fibers")
     #####################################################################
     
-    wave_kept = clip_edges_mask(combined['wave'])  # exclude the dead edges from the per-fiber SNR estimate
-    inside = select_snr_fibers(combined['flux_all'], combined['sigma_all'], wave_kept)  # fibers with median SNR > 3
+    wave_kept = clip_edges_mask(combined['wave'])  # exclude the dead edges from the fiber selection
+    if n_coadd_fibers is not None:
+        inside = select_brightest_fibers(combined['flux_all'], wave_kept, n_coadd_fibers, combined['n_dither'])
+        method = f'fiber co-add ({n_coadd_fibers} brightest per exposure)'
+    else:
+        inside = select_snr_fibers(combined['flux_all'], combined['sigma_all'], wave_kept)  # fibers with median SNR > 3
+        method = 'fiber co-add (SNR>3)'
     # flux-conserving co-add: sum in-region fibers per exposure, then ivar-average the exposures
     flux_1d, sigma_1d, ngood_1d = coadd_fibers_averaged(combined['flux_all'], combined['sigma_all'], inside, combined['n_dither'])
-    extract_info = {'method': 'fiber co-add (SNR>3)', 'center': None, 'radius': None,
+    extract_info = {'method': method, 'center': None, 'radius': None,
                     'n_fibers': int(inside.sum()), 'fibers_used': inside}
 
     print(f"\n{extract_info['method']}: {combined['n_dither']} exposures, {extract_info['n_fibers']} fibers")
@@ -496,6 +501,9 @@ def parse_args():
     p.add_argument('--no-dithers', action='store_true',
                     help='Use only the first exposure instead of combining all dithered exposures. A single-exposure cube is still built and written as the usual combined outputs (cube + 1D + plots).')
 
+    p.add_argument('--n-coadd-fibers', type=int, default=None,
+                    help='Co-add this many brightest fibers per exposure for the 1D spectrum. Omit to co-add fibers with median SNR > 3.')
+
     p.add_argument('--plot-reduced-spectra', action='store_true',
                     help='Diagnostic plots of the raw, continuum fit, and reduced spectra from the previous reduction step for every fiber in the observation.')
 
@@ -541,6 +549,8 @@ def run(args):
         print(f'\n\nFlux calibration: response shape from same-night telluric standard {telluric_fit["name"]}', end='\n\n')
         throughput_file = same_night_throughput(telluric_fit, specphot, throughput_file, args.obs_date,
                                                 round(sci_exposures[0]['grating_angle'], 1))
+    elif throughput_file is not None:
+        plot_specphot_throughput(throughput_file, specphot, args.obs_date, round(sci_exposures[0]['grating_angle'], 1))
 
     per_exposure_results = [
         process_single_exposure(exp, exposures, telluric_fit, throughput_file=throughput_file, obs_date=args.obs_date)
@@ -548,7 +558,7 @@ def run(args):
     ]
 
     combined = combine_dithers(per_exposure_results)
-    write_combined_outputs(combined, args.obs_date, throughput_file)
+    write_combined_outputs(combined, args.obs_date, throughput_file, n_coadd_fibers=args.n_coadd_fibers)
 
 
 if __name__ == '__main__':

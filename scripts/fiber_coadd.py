@@ -122,6 +122,19 @@ def select_snr_fibers(flux_all, sigma_all, wave_mask, snr_thresh=3):
     return fiber_snr > snr_thresh
 
 
+def select_brightest_fibers(flux_all, wave_mask, n_fibers, n_dither):
+    '''
+    The n_fibers brightest fibers (median flux within wave_mask) of each exposure.
+    '''
+    fiber_flux = np.nan_to_num(np.nanmedian(flux_all[:, wave_mask], axis=1), nan=-np.inf)
+    n_fib = flux_all.shape[0] // n_dither
+    selected = np.zeros(flux_all.shape[0], dtype=bool)
+    for e in range(n_dither):
+        order = np.argsort(fiber_flux[e * n_fib:(e + 1) * n_fib])[::-1]
+        selected[e * n_fib + order[:n_fibers]] = True
+    return selected
+
+
 def coadd_fibers(flux_all, sigma_all, fibers):
     '''
     Co-add IFU source fibers. 
