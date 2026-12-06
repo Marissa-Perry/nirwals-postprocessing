@@ -7,13 +7,13 @@ from datetime import datetime
 
 from ..scripts.get_NIRWALS_DRP_products import (get_reduced_exposures, get_reduced_spectra, plot_science_reduction_results, plot_ext_spectra_dir)
 from ..scripts.telluric_correction import (query_star_properties, rayner_std_spec, fit_telluric_star_model, fit_telluric_poly_model, apply_telluric_model, plot_star_telluric_model_fit, plot_poly_telluric_model_fit, plot_telluric_correction, plot_tell_corr_dir)
-from ..scripts.flux_calibration import (compute_throughput, save_throughput, flux_calibrate_exposure, plot_throughput_curve, plot_throughput_validation, plot_flux_calibration, processed_data_dir, plot_flux_cal_dir)
+from ..scripts.flux_calibration import (compute_throughput, save_throughput, same_night_throughput, flux_calibrate_exposure, plot_throughput_curve, plot_throughput_validation, plot_flux_calibration, processed_data_dir, plot_flux_cal_dir)
 from ..scripts.dither_combine import (combine_dithers, plot_fiber_map, plot_cube_image, plot_coadded_spectrum, clip_edges_mask)
 from ..scripts.data_products import write_postprocessed_fits, write_1d_fits
 from ..scripts.fiber_coadd import (select_fibers_by_peak_snr, coadd_fibers, half_light_radius_rough_estimate, coadd_fibers_averaged, select_snr_fibers, select_brightest_fibers, saturated_fibers, plot_fiber_selection, plot_cumulative_flux_coadd)
 from ..scripts.bitmask import (MASK_BADPIX, MASK_SKYLINE, MASK_LOWTELL, MASK_DONOTUSE, DONOTUSE_BITS, TELL_MIN, SKY_NSIG)
 
-HE_I_LINES = [10314.0, 10833.3, 10916.0, 12531.0, 12788.4]
+HE_I_LINES = [10314.0]
 
 # ----------------------------------------------------------------------
 # run logging (mirror stdout to a per-night log file)
@@ -171,7 +171,10 @@ def fit_telluric_star(standard_exp, standard_name, standard_exposures, polyorder
     fibers = unsaturated[fibers]
     gpm = gpm & clip_edges_mask(wave)   # trim detector edges (same clip applied to the final product for target)
     no_he = np.ones(wave.size, dtype=bool)
-    for line in HE_I_LINES:
+    # He I lines in O to mid-B stars only
+    sp_type = star_props['sp_type'] if star_props is not None else ''
+    hot = sp_type[:1] == 'O' or (sp_type[:1] == 'B' and sp_type[1:2].isdigit() and int(sp_type[1]) <= 5)
+    for line in (HE_I_LINES if hot else []):
         no_he &= np.abs(wave - line) > hydrogen_mask_wid
     gpm &= no_he
     median_specres = np.median(standard_exp['ssc']['spec_res'])   # get the median spectral resolution for center of model bounds
@@ -283,13 +286,13 @@ def resolve_telluric_correction(args, obs_date_exposures, target_name, sci_expos
 # ----------------------------------------------------------------------
 def get_throughput_file(sci_exposures, args, plot=True):
     """
-    If --specphot-date is passed, derive the throughput curve and return its file.
-    Otherwise, returns None.
+    If --specphot-date is passed, derive the throughput curve and return its file and the compute_throughput result.
+    Otherwise, returns None, None.
     """
     if not args.specphot_date:
         print('\n\nFlux calibration: no --specphot-date given -- skipping flux calibration. '
               'Output will be in counts/s rather than absolute flux units.', end='\n\n')
-        return None
+        return None, None
 
     specphot_exposures = get_reduced_exposures(args.specphot_date)
     specphot_name, specphot_exps, extra_name, _ = identify_target_and_standard(specphot_exposures)
@@ -344,7 +347,9 @@ def get_throughput_file(sci_exposures, args, plot=True):
               f'(IFU {list(np.asarray(ifu_ids)[throughput_result["fibers"]][saturated])})', end='\n\n')
 
     if plot:
-        plot_throughput_curve(throughput_result, specphot_exp, obs_date=args.obs_date, show=False)
+        # Replaced by the combined plot when the same-night telluric standard sets the shape
+        if args.specphot_date == args.obs_date or args.telluric_standard_date != args.obs_date:
+            plot_throughput_curve(throughput_result, specphot_exp, obs_date=args.obs_date, show=False)
         plot_throughput_validation(throughput_result, specphot_exp, obs_date=args.obs_date, show=False)
         plot_fiber_selection(specphot_exp['flux'], throughput_result['fibers'], specphot_exp,
                              label=f"{throughput_result['completeness']:.0%} completeness", savepath=plot_flux_cal_dir,
@@ -353,7 +358,7 @@ def get_throughput_file(sci_exposures, args, plot=True):
                                    filename='throughput_cumulative_flux_coadd.png', n_fib_coadd=len(throughput_result['fibers']),
                                    obs_date=args.obs_date, show=False)
 
-    return save_throughput(throughput_result)
+    return save_throughput(throughput_result), throughput_result
 
 
 # ----------------------------------------------------------------------
@@ -369,14 +374,15 @@ def process_single_exposure(sci_exp, exposures, telluric_fit, throughput_file=No
  
     tcorr_1d = tcorr_sigma_1d = None
     if plot:
-        raw_1d, raw_sigma_1d, _, _, _ = coadd_bright_fibers_with_ivar(flux_all, sigma_all)
-        tcorr_1d, tcorr_sigma_1d, _, _, _ = coadd_bright_fibers_with_ivar(tcorr['flux'], tcorr['sigma'])
+        # Same fibers in every diagnostic co-add, so their ratio is the transmission
+        raw_1d, raw_sigma_1d, _, _, coadd_fibers_1d = coadd_bright_fibers_with_ivar(flux_all, sigma_all)
+        tcorr_1d, tcorr_sigma_1d = coadd_fibers(tcorr['flux'], tcorr['sigma'], coadd_fibers_1d)
         plot_telluric_correction(wave, raw_1d, tcorr_1d, sci_exp, raw_sigma=raw_sigma_1d, corr_sigma=tcorr_sigma_1d, obs_date=obs_date, show=False)
  
     if throughput_file is not None:
         flux, sigma = flux_calibrate_exposure(wave, tcorr['flux'], tcorr['sigma'], sci_exp, throughput_file)
         if plot:
-            fluxcal_1d, fluxcal_sigma_1d, _, _, _ = coadd_bright_fibers_with_ivar(flux, sigma)
+            fluxcal_1d, fluxcal_sigma_1d = coadd_fibers(flux, sigma, coadd_fibers_1d)
             snr_fibers = select_snr_fibers(flux, sigma, clip_edges_mask(wave))
             m = sci_exp['ssc'].get('mask')
             if m is not None:
@@ -516,7 +522,7 @@ def parse_args():
                     help='YYYYMMDD a telluric-standard star was observed on (same night as obs_date if equal to it). Omit to fit the science target\'s own spectrum instead.')
     p.add_argument('--telluric-standard-polyorder', type=int, default=8,
                     help='Continuum polynomial order for the star-model telluric fit.')
-    p.add_argument('--target-polyorder', type=int, default=3,
+    p.add_argument('--target-polyorder', type=int, default=4,
                     help='Continuum polynomial order for the poly-model telluric fit, used when no telluric standard is given.')
 
     p.add_argument('--specphot-date', default=None,
@@ -550,7 +556,7 @@ def run(args):
     exposures = get_reduced_exposures(args.obs_date)
 
     target_name, sci_exposures, extra_name, _ = identify_target_and_standard(exposures)
-    if extra_name is not None and args.telluric_standard_date != args.obs_date:
+    if extra_name is not None and args.telluric_standard_date and args.telluric_standard_date != args.obs_date:
         raise ValueError(
             f'Found two objects on {args.obs_date} ({target_name}, {extra_name}) but '
             f'--telluric-standard-date does not match obs_date -- pass '
@@ -568,7 +574,12 @@ def run(args):
         sci_exposures = sci_exposures[:1]
 
     telluric_fit = resolve_telluric_correction(args, exposures, target_name, sci_exposures)
-    throughput_file = get_throughput_file(sci_exposures, args)
+    throughput_file, specphot = get_throughput_file(sci_exposures, args)
+    # Spec-phot standard from another night: response shape from the same-night telluric standard
+    if throughput_file is not None and args.specphot_date != args.obs_date and args.telluric_standard_date == args.obs_date:
+        print(f'\n\nFlux calibration: {extra_name} response shape scaled to the spec-phot throughput level', end='\n\n')
+        throughput_file = same_night_throughput(telluric_fit, extra_name, specphot, throughput_file, args.obs_date,
+                                                sci_exposures[0]['grating_angle'])
 
     per_exposure_results = [
         process_single_exposure(exp, exposures, telluric_fit, throughput_file=throughput_file, obs_date=args.obs_date)

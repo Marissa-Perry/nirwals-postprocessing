@@ -148,7 +148,8 @@ def fit_telluric_star_model(star_flux, star_wave, star_ivar, star_gpm, star_prop
     If these two properties are not provided, falls back on using RA and DEC to retrieve an archival standard spectrum (list: ['xshooter' 'calspec' 'esofil' 'noao' 'ing']).
     std_spec, if given, is used directly as the star's true spectrum instead.
 
-    Returns dict with 'transmission', 'star_model', 'TelObj', 'mask_recomb', fit params
+    Returns dict with 'transmission', 'star_model', 'star_flux' (observed), 'true_flux' (true spectrum on the observed
+    wavelengths, in 1e-17 erg/s/cm^2/A), 'TelObj', 'mask_recomb', fit params
     '''
     star_type = None
     if std_spec is None:
@@ -209,6 +210,8 @@ def fit_telluric_star_model(star_flux, star_wave, star_ivar, star_gpm, star_prop
     out = {
         'transmission': m['TELLURIC'],
         'star_model': m['OBJ_MODEL'],
+        'star_flux': star_flux,
+        'true_flux': np.interp(m['WAVE'], np.asarray(std_spec.wave, dtype=float), np.asarray(std_spec.flux, dtype=float)),
         'wave': m['WAVE'],
         'success': bool(m['SUCCESS']),
         'chi2': float(m['CHI2']),
@@ -416,7 +419,6 @@ def plot_poly_telluric_model_fit(star_wave, star_flux, fit, obj_dict, star_sigma
     change = np.diff(np.concatenate([[0], masked.astype(int), [0]]))
     starts = star_wave[np.where(change == 1)[0]]
     ends = star_wave[np.where(change == -1)[0] - 1]
-    has_masked = len(starts) > 0
 
     fig, (ax1, ax2, ax3) = plt.subplots(3, 1, figsize=(8, 5), sharex=True, gridspec_kw={'hspace': 0, 'height_ratios': [3, 1, 1]})
     ax1.set_title(obj_dict['object'], fontsize=14, pad=15)
@@ -428,8 +430,8 @@ def plot_poly_telluric_model_fit(star_wave, star_flux, fit, obj_dict, star_sigma
     # --- top: obs + models ---
     if star_sigma is not None:
         ax1.fill_between(star_wave, star_flux - star_sigma, star_flux + star_sigma, step='mid', color='black', alpha=0.15, linewidth=0.6, zorder=0)
-    ax1.step(star_wave, star_flux, where='mid', color='black', alpha=0.5, lw=0.8, label='observed', zorder=1)
-    ax1.step(wave_m, poly_model, where='mid', color='grey', lw=1.2, ls='dashed', label=r'polynomial model', zorder=2)
+    ax1.step(star_wave, star_flux, where='mid', color='black', lw=0.8, label='observed', zorder=1)
+    ax1.step(wave_m, poly_model, where='mid', color='grey', alpha=0.9, lw=1.5, ls='dashed', label=r'polynomial model', zorder=2)
     ax1.step(wave_m, full_model, where='mid', color='#6399bb', lw=1.2, label=r'poly $\times$ tellurics (full model)', zorder=3)
     ax1.set_ylabel('counts / s', fontsize=13, labelpad=15)
     keep = clip_edges_mask(star_wave)
@@ -442,22 +444,20 @@ def plot_poly_telluric_model_fit(star_wave, star_flux, fit, obj_dict, star_sigma
         lo, hi = np.nanpercentile(star_flux[keep], [0.5, 99.5])
         pad = 0.1 * (hi - lo)
         ax1.set_ylim(lo - pad, hi + pad)
-    ax1.legend(fontsize=10, loc='upper right')
-    # if has_masked:
-    #     ax1.text(0.02, 0.92, 'masked H recombination lines', transform=ax1.transAxes, fontsize=9, color='0.3')
+    ax1.legend(fontsize=10, loc='lower left')
 
     # --- middle: fractional residual ---
     resid = (star_flux - full_model) / full_model
     ax2.set_ylabel('fractional\nresidual', fontsize=9, labelpad=10)
-    ax2.set_ylim(-0.15, 0.15)
+    ax2.set_ylim(-0.18, 0.18)
     ax2.step(star_wave, resid, where='mid', color='black', lw=0.8, zorder=1)
     ax2.axhline(0, color='#6399bb', lw=1.5, zorder=1)
 
     # --- bottom: fitted transmission ---
-    ax3.fill_between(wave_m, T, step='mid', color='grey', alpha=0.7, zorder=1)
+    ax3.fill_between(wave_m, T, step='mid', color='grey', alpha=0.4, zorder=1)
     ax3.step(wave_m, T, where='mid', color='black', lw=0.6, zorder=2)
     ax3.set_ylim(-0.01, 1.1)
-    ax3.set_ylabel('transmission', fontsize=9, labelpad=28)
+    ax3.set_ylabel('transmission', fontsize=9, labelpad=27)
     ax3.set_xlabel(r'Observed Wavelength [$\AA$]', fontsize=13, labelpad=15)
 
     plt.tight_layout()
@@ -503,7 +503,8 @@ def plot_telluric_correction(wave, raw_flux, corr_flux, obj_dict, raw_sigma=None
     ax2.step(wave_grid, model_transmission, where='mid', color='grey', alpha=0.3, lw=0.8, zorder=1, label='model')
     ax2.step(wave, transmission, where='mid', color='black', lw=1.0, zorder=2, label='measured')
     ax2.set_ylim(-0.1, 1.1)
-    ax2.set_xlim(wave.min(), wave.max())
+    measured = wave[np.isfinite(transmission)]
+    ax2.set_xlim(measured.min(), measured.max())
     ax2.set_ylabel('transmission', fontsize=10, labelpad=22)
     ax2.set_xlabel(r'Observed Wavelength [$\AA$]', fontsize=13, labelpad=15)
     ax2.legend(fontsize=10)

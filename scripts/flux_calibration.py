@@ -40,6 +40,11 @@ dispersion_map = {37.0: 0.06869, 29.5: 0.07449, 25.0: 0.07795, 50.0: 0.05529}
 GA_tag = {25.0: 'GA25', 29.5: 'GA295', 37.0: 'GA37', 50.0: 'GA50'}
 # throughput smoothing spline: follows residual instrumental features but not stellar lines
 throughput_spline_lam = 1e6
+# same-night / spec-phot throughput ratio smoothing spline: broad night-to-night response changes only
+ratio_spline_lam = 1e8
+# stellar lines left out of the same-night response (Paschen, He I) [A] and their half-width [A]
+stellar_lines = [9548.6, 10052.1, 10314.0, 10941.1, 12821.6]
+stellar_line_wid = 60.
 
 
 def read_spec_phot_standard(obj_name, std_star_directory=rayner_dir):
@@ -184,6 +189,76 @@ def plot_throughput_validation(result, obj_dict, savepath=plot_flux_cal_dir, obs
 def load_throughput(throughput_file):
     curve = np.genfromtxt(throughput_file, delimiter=',')
     return curve[:, 0], curve[:, 1]
+
+
+def same_night_throughput(telluric_fit, telluric_name, specphot, throughput_file, obs_date, grating_angle, outdir=throughput_curve_dir, plot=True):
+    '''
+    Throughput with the spec-phot standard's absolute level and the same-night telluric standard's response shape.
+
+    telluric_fit: same-night star-model telluric fit (observed and true star spectra, transmission, hydrogen/He I line mask).
+    specphot: compute_throughput result of the spec-phot standard (for the plot).
+    Returns the written throughput file.
+    '''
+    tw, tv = load_throughput(throughput_file)
+    energy = h_plank_const * lightspeed / (tw * 1e-10)
+
+    # Same-night response: observed / (transmission x true spectrum), in energy units, on the spec-phot wavelengths
+    wave = telluric_fit['wave']
+    transmission = telluric_fit['transmission']
+    with np.errstate(invalid='ignore', divide='ignore'):
+        response = telluric_fit['star_flux'] / (transmission * telluric_fit['true_flux'])
+    tell_spec = np.interp(tw, wave, response) * energy
+    # Stellar lines and strong telluric absorption left out
+    good = np.interp(tw, wave, (telluric_fit['mask_recomb'] & (transmission > 0.5)).astype(float)) == 1
+    for line in stellar_lines:
+        good &= np.abs(tw - line) > stellar_line_wid
+    good &= np.isfinite(tell_spec) & (tell_spec > 0) & np.isfinite(tv) & (tv > 0)
+    # Absolute level from the spec-phot standard; only broad changes in the same-night / spec-phot ratio are kept
+    scale = np.median(tv[good] / tell_spec[good])
+    ratio = make_smoothing_spline(tw[good], scale * tell_spec[good] / tv[good], lam=ratio_spline_lam)(tw)
+    throughput = tv * ratio
+
+    fname = Path(outdir) / f'{Path(throughput_file).stem}_{obs_date}.csv'
+    np.savetxt(fname, np.column_stack((tw, throughput)), fmt='%f', delimiter=',')
+    print(f'\n\nwrote same-night throughput curve: {fname}')
+
+    if plot:
+        std_name = Path(throughput_file).stem.split('_')[0].replace('-', ' ')
+        std_spec = np.interp(tw, specphot['wave_full'], specphot['ratio']) if specphot is not None else None
+        plot_throughput_curves(tw, tv, std_spec, scale * tell_spec, throughput, f'{std_name}, GA: {round(grating_angle, 1):g}',
+                               f"{telluric_name.replace('-', ' ')}, GA: {round(grating_angle, 1):g}", obs_date, show=False)
+
+    return fname
+
+
+def plot_throughput_curves(wave, throughput_std, std_spec, tell_spec, throughput, std_label, tell_label, obs_date, savepath=plot_flux_cal_dir, show=True):
+    '''
+    Top: spec-phot and same-night telluric standard spectra (faint) and the throughput T(lambda) applied.
+    Bottom: T(lambda) / spec-phot throughput.
+    '''
+    kept = clip_edges_mask(wave)
+    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(9, 6), sharex=True, gridspec_kw={'height_ratios': [3, 1], 'hspace': 0})
+
+    if std_spec is not None:
+        ax1.plot(wave, std_spec, color='#9a8c98', lw=0.6, alpha=0.4)
+    ax1.plot(wave, tell_spec, color='#86aa8d', lw=0.6, alpha=0.4)
+    ax1.plot(wave, throughput_std, color='#9a8c98', lw=1.2, label=std_label)
+    ax1.plot(wave, throughput, color='black', lw=1.5, label=tell_label)
+    lo, hi = np.nanpercentile(np.concatenate([throughput_std[kept], throughput[kept]]), [0, 100])
+    ax1.set_ylim(lo - 0.15 * (hi - lo), hi + 0.15 * (hi - lo))
+    ax1.set_ylabel('throughput', fontsize=15, labelpad=15)
+    ax1.legend(fontsize=11, loc='lower right')
+
+    ax2.plot(wave, throughput / throughput_std, color='black', lw=1.0)
+    ax2.axhline(1, color='grey', lw=0.8, ls='dashed')
+    ax2.set_ylabel('ratio', fontsize=15, labelpad=15)
+    ax2.set_xlabel(r'Wavelength [$\AA$]', fontsize=15, labelpad=15)
+    ax2.set_xlim(wave[kept].min(), wave[kept].max())
+
+    save_dir = os.path.join(savepath, obs_date)
+    os.makedirs(save_dir, exist_ok=True)
+    plt.savefig(os.path.join(save_dir, 'throughput.png'), dpi=500, bbox_inches='tight')
+    plt.show() if show else plt.close()
 
 
 def plot_throughput_curve(result, obj_dict, savepath=plot_flux_cal_dir, obs_date=None, show=True):
