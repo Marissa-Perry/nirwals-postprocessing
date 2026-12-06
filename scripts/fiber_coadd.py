@@ -8,6 +8,17 @@ from photutils.centroids import centroid_1dg
 
 from .dither_combine import load_astrometry
 
+# peak extracted counts (flux x exposure time) above which a fiber's pixels are biased near saturation
+saturation_counts = 1e5
+
+
+def saturated_fibers(flux_all, exptime, wave_mask):
+    '''
+    Fibers whose peak counts within wave_mask exceed saturation_counts.
+    '''
+    peak = np.nanpercentile(flux_all[:, wave_mask], 99.5, axis=1) * exptime
+    return peak > saturation_counts
+
 
 def select_fibers_by_completeness(flux_all, completeness=0.98):
     '''

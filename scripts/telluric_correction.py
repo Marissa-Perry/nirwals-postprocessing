@@ -148,8 +148,7 @@ def fit_telluric_star_model(star_flux, star_wave, star_ivar, star_gpm, star_prop
     If these two properties are not provided, falls back on using RA and DEC to retrieve an archival standard spectrum (list: ['xshooter' 'calspec' 'esofil' 'noao' 'ing']).
     std_spec, if given, is used directly as the star's true spectrum instead.
 
-    Returns dict with 'transmission', 'star_model', 'star_flux' (observed), 'true_flux' (true spectrum on the observed
-    wavelengths), 'TelObj', 'mask_recomb', fit params
+    Returns dict with 'transmission', 'star_model', 'TelObj', 'mask_recomb', fit params
     '''
     star_type = None
     if std_spec is None:
@@ -210,8 +209,6 @@ def fit_telluric_star_model(star_flux, star_wave, star_ivar, star_gpm, star_prop
     out = {
         'transmission': m['TELLURIC'],
         'star_model': m['OBJ_MODEL'],
-        'star_flux': star_flux,
-        'true_flux': np.interp(m['WAVE'], np.asarray(std_spec.wave, dtype=float), np.asarray(std_spec.flux, dtype=float)),
         'wave': m['WAVE'],
         'success': bool(m['SUCCESS']),
         'chi2': float(m['CHI2']),

@@ -7,7 +7,7 @@ import os
 import numpy as np
 import pandas as pd
 
-from ..scripts.bitmask import MASK_DONOTUSE
+from ..scripts.bitmask import MASK_DONOTUSE, MASK_SKYLINE, MASK_LOWTELL, SKY_NSIG, TELL_MIN
 from astropy.io import fits
 from pathlib import Path
 import matplotlib.pyplot as plt
@@ -33,7 +33,7 @@ GAUSSIAN_SIGMA_PIXELS = 1.1 / OUT_ARCSEC_PER_PIXEL
 RLIM_PIXELS = 1.5 / OUT_ARCSEC_PER_PIXEL
 
 # clipping edges of data
-CLIP_WAVE_BLUE_RANGE = 100  # [A]
+CLIP_WAVE_BLUE_RANGE = 110  # [A]
 CLIP_WAVE_RED_RANGE = 150   # [A]
 
 
@@ -135,8 +135,6 @@ def combine_dithers(per_exposure_results, astrometry_file=ASTROMETRY_FILE, offse
     gpm = np.isfinite(sigma_all) & (sigma_all > 0)
     ivar_all = np.zeros_like(sigma_all)
     ivar_all[gpm] = 1.0 / sigma_all[gpm] ** 2
-    # zero IVAR wherever DONOTUSE is set
-    ivar_all[(mask_all & MASK_DONOTUSE) != 0] = 0.0 
 
     (cube, ivar_cube), _ = cube_ifu.ifu_to_grid(
         flux_all, core_x_pixels, core_y_pixels, core_diam_pixels,
@@ -291,36 +289,51 @@ def plot_cube_image(combined, obs_date, savepath=plot_dither_dir, show=True): #,
  
  
 def plot_coadded_spectrum(combined, flux_1d, sigma_1d, obs_date, savepath=plot_dither_dir, show=True,
-                          bunit=r'erg/s/cm$^2$/$\AA$', extract_info=None):
+                          bunit=r'erg/s/cm$^2$/$\AA$', extract_info=None, mask=None):
     """
     1D co-added fiber spectrum.
+    Top: co-add before clipping and masking, with the clipped edges and the DONOTUSE regions of the wavelength mask
+    (if given) shaded. Bottom: the co-add as written, clipped and with no data at DONOTUSE.
     """
     n_dither = combined.get('n_dither', 1)
     wave = combined['wave']
-    keep = clip_edges_mask(wave)                   # edges outside this are clipped from the FITS
-    flux_keep = np.where(keep, flux_1d, np.nan)    # kept region only (clipped -> NaN so it's not drawn black)
+    keep = clip_edges_mask(wave)
+    donotuse = (mask & MASK_DONOTUSE) != 0 if mask is not None else np.zeros(wave.size, dtype=bool)
+    flux_out = np.where(keep & ~donotuse, flux_1d, np.nan)
 
-    fig, ax = plt.subplots(figsize=(8, 3))
+    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(8, 6), sharex=True, gridspec_kw={'hspace': 0})
     if extract_info is not None:
         title = f'{extract_info.get("method", "co-add")}: {extract_info.get("n_fibers", "?")} fibers, {n_dither} exposures'
         if extract_info.get('radius') is not None:
             title += f', reff = {extract_info["radius"]:.1f}"'
-        ax.set_title(title, fontsize=12, pad=15)
-        # ax.set_title(f'fiber co-add: reff = {extract_info["radius"]:.1f}", {n_dither} exposures', fontsize=12, pad=15)
-    # shade + draw the clipped edges in light red (excluded from the FITS); kept region over-plotted in black
-    ax.axvspan(wave.min(), wave.min() + CLIP_WAVE_BLUE_RANGE, color='lightcoral', alpha=0.12, zorder=0)
-    ax.axvspan(wave.max() - CLIP_WAVE_RED_RANGE, wave.max(), color='lightcoral', alpha=0.12, zorder=0)
-    ax.step(wave, flux_1d, where='mid', color='lightcoral', linewidth=0.5, zorder=1)
-    ax.step(wave, flux_keep, where='mid', color='black', linewidth=0.5, zorder=2)
-    ax.fill_between(wave, flux_keep-sigma_1d, flux_keep+sigma_1d, step='mid', color='grey', alpha=0.6, zorder=0)
-    ax.set_xlabel(r'Observed Wavelength [$\AA$]', fontsize=13, labelpad=15)
-    ax.set_ylabel(fr'$f_\lambda$ [{bunit}]', fontsize=13, labelpad=15)
+        ax1.set_title(title, fontsize=12, pad=15)
 
-    finite = flux_1d[keep & np.isfinite(flux_1d)]   # scale y to the kept science range, not the dead edges
+    # Top: before clipping and masking
+    ax1.step(wave, flux_1d, where='mid', color='black', linewidth=0.5, zorder=2)
+    ax1.fill_between(wave, flux_1d - sigma_1d, flux_1d + sigma_1d, step='mid', color='grey', alpha=0.6, zorder=1)
+    shade = ax1.get_xaxis_transform()
+    ax1.axvspan(wave.min(), wave.min() + CLIP_WAVE_BLUE_RANGE, color='lightcoral', alpha=0.25, lw=0, zorder=0, label='clipped edges')
+    ax1.axvspan(wave.max() - CLIP_WAVE_RED_RANGE, wave.max(), color='lightcoral', alpha=0.25, lw=0, zorder=0)
+    if mask is not None:
+        ax1.fill_between(wave, 0, 1, where=(mask & MASK_LOWTELL) != 0, step='mid', transform=shade, color='blue', alpha=0.3, lw=0,
+                         zorder=0, label=f'low telluric transmission < {TELL_MIN:g}')
+        ax1.fill_between(wave, 0, 1, where=(mask & MASK_SKYLINE) != 0, step='mid', transform=shade, color='orange', alpha=0.3, lw=0,
+                         zorder=0, label=fr'strong skyline (> {SKY_NSIG:g}$\sigma$)')
+    ax1.legend(fontsize=9, loc='upper right')
+
+    # Bottom: as written
+    ax2.step(wave, flux_out, where='mid', color='black', linewidth=0.5, zorder=2)
+    ax2.fill_between(wave, flux_out - sigma_1d, flux_out + sigma_1d, step='mid', color='grey', alpha=0.6, zorder=1)
+    ax2.set_xlabel(r'Observed Wavelength [$\AA$]', fontsize=13, labelpad=15)
+    fig.supylabel(fr'$f_\lambda$ [{bunit}]', fontsize=13, x=0.0)
+
+    finite = flux_out[np.isfinite(flux_out)]
     if finite.size:
         lo, hi = np.percentile(finite, [1, 99])
-        pad = 0.5 * (hi - lo)
-        ax.set_ylim(lo - pad, hi + pad)
+        pad = 1.1 * (hi - lo)
+        ax1.set_ylim(lo - pad, hi + pad)
+        ax2.set_ylim(lo - pad, hi + pad)
+    ax2.set_xlim(wave.min(), wave.max())
 
     if savepath:
         save_dir = os.path.join(str(savepath), obs_date)

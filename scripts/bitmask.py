@@ -1,12 +1,12 @@
 # thresholds for the positional flags
-TELL_MIN = 0.80      # TELLURIC below this transmission
-SKY_NSIG = 5.0      # SKYLINE where sky > median + SKY_NSIG * MAD
+TELL_MIN = 0.50      # TELLURIC below this transmission
+SKY_NSIG = 50.0      # SKYLINE where sky > median + SKY_NSIG * MAD, plus one pixel on each side
 
 MASKBITS = {
     'BADPIX':      (1, 'no valid extraction (reduced MASK)'),
-    'SKYLINE':     (2, 'strong OH sky line (informational; elevated sky shot noise)'),
+    'SKYLINE':     (2, f'strong OH sky line (sky > {SKY_NSIG:g} sigma, +1 pixel each side)'),
     'TELLURIC': (4, f'telluric transmission < {TELL_MIN:g}'),
-    'DONOTUSE':    (8, 'do not use for analysis (= BADPIX or TELLURIC)'),
+    'DONOTUSE':    (8, 'do not use for analysis (= BADPIX, SKYLINE or TELLURIC)'),
 }
 
 # get bit values
@@ -16,7 +16,7 @@ MASK_LOWTELL = MASKBITS['TELLURIC'][0]
 MASK_DONOTUSE = MASKBITS['DONOTUSE'][0]
 
 # bits that DONOTUSE is built from
-DONOTUSE_BITS = MASK_BADPIX | MASK_LOWTELL
+DONOTUSE_BITS = MASK_BADPIX | MASK_SKYLINE | MASK_LOWTELL
 
 
 def write_maskbits_header(header):

@@ -104,7 +104,8 @@ def write_postprocessed_fits(combined, out_file, throughput_file=None):
     hdus.append(stamp(fx, 'row-stacked fiber spectra in units of ergs/s/cm^2/A', bunit))
 
     # 2 IVAR
-    ivar = ivar_from_sigma(combined['sigma_all'][:, keep], combined['mask_all'][:, keep] if has_mask else None)
+    # IVAR left unmasked at DONOTUSE: the MASK flags it
+    ivar = ivar_from_sigma(combined['sigma_all'][:, keep])
     hdus.append(stamp(fits.ImageHDU(ivar, name='IVAR'), 'inverse variance of FLUX', f'({bunit})^-2'))
 
     # 3 MASK
