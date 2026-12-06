@@ -38,8 +38,8 @@ mirror_collecting_area = ((11 / 2)**2 * np.pi) - ((3 / 2)**2 * np.pi)   # [m^2]
 dispersion_map = {37.0: 0.06869, 29.5: 0.07449, 25.0: 0.07795, 50.0: 0.05529}
 # rounded grating angle and associated tags
 GA_tag = {25.0: 'GA25', 29.5: 'GA295', 37.0: 'GA37', 50.0: 'GA50'}
-# throughput smoothing spline: follows instrumental features (e.g. the ~5% dip at 10580 A) but not stellar lines
-throughput_spline_lam = 20000
+# throughput smoothing spline: follows residual instrumental features but not stellar lines
+throughput_spline_lam = 1e6
 
 
 def read_spec_phot_standard(obj_name, std_star_directory=rayner_dir):
@@ -145,29 +145,6 @@ def save_throughput(result, outdir=throughput_curve_dir):
     return fname
 
 
-def plot_throughput_fit(result, obj_dict, savepath=plot_flux_cal_dir, obs_date=None, show=True):
-    r = result
-    cutw, cutw2 = r['cutw'], r['cutw2']
-    fig, ax = plt.subplots(figsize=(9, 4))
-    ax.plot(r['wave'], r['ratio'][cutw:-cutw2], lw=0.8, color='#6399bb', label='ratio (obs / Rayner)')
-    ax.plot(r['wave'], r['throughput'], color='black', ls='dashed', lw=1.5, label='spline throughput')
-
-    ax.set_title(f"Rayner: {r['std_name'].replace('HD-', 'HD ')}  GA={r['GA']:.1f}", fontsize=13)
-    ax.set_xlabel(r'Wavelength [$\AA$]', fontsize=13)
-    ax.set_ylabel('throughput', fontsize=13)
-    kept = r['wave'][clip_edges_mask(r['wave'])]   # final product trims these edges off -- don't let them dominate the view
-    ax.set_xlim(kept.min(), kept.max())
-    ax.legend(fontsize=11)
-    plt.tight_layout()
-    if savepath:
-        save_dir = os.path.join(savepath, obs_date, obj_dict['exposure_id']) if obs_date else os.path.join(savepath, obj_dict['exposure_id'])
-        os.makedirs(save_dir, exist_ok=True)
-
-        filename = os.path.join(save_dir, 'throughput_computation.png')
-        plt.savefig(filename, dpi=500, bbox_inches='tight')
-    plt.show() if show else plt.close()
-
-
 def plot_throughput_validation(result, obj_dict, savepath=plot_flux_cal_dir, obs_date=None, show=True):
     '''
     Apply throughput back to the standard as validation.
@@ -184,7 +161,7 @@ def plot_throughput_validation(result, obj_dict, savepath=plot_flux_cal_dir, obs
     ax1.set_ylabel('Flux [J/pixel]', fontsize=12, labelpad=15)
     ax1.set_ylim(min(rflux_cut) * 0.99, max(rflux_cut) * 0.99)
     ax1.tick_params(axis='both', labelsize=8)
-    ax1.legend(fontsize=9, loc='lower left')
+    ax1.legend(fontsize=9, loc='upper right')
     ax1.set_title(r['std_name'].replace('HD-', 'HD '), fontsize=12, pad=12)
     ax2.scatter(r['wave'], ratio, marker='o', s=0.1, color='black', zorder=1)
     ax2.axhline(1, color='grey', lw=1, zorder=0)
@@ -209,74 +186,27 @@ def load_throughput(throughput_file):
     return curve[:, 0], curve[:, 1]
 
 
-def same_night_throughput(telluric_fit, specphot, throughput_file, obs_date, grating_angle, outdir=throughput_curve_dir, plot=True):
+def plot_throughput_curve(result, obj_dict, savepath=plot_flux_cal_dir, obs_date=None, show=True):
     '''
-    Throughput with the spec-phot standard's absolute level and the same-night telluric standard's response shape.
-
-    telluric_fit: same-night star-model telluric fit (observed and true star spectra, transmission, hydrogen-line mask).
-    specphot: compute_throughput result of the spec-phot standard (for the plot).
-    Returns the written throughput file.
+    Spec-phot standard observed / reference and the throughput applied.
     '''
-    tw, tv = load_throughput(throughput_file)
-    energy = h_plank_const * lightspeed / (tw * 1e-10)
-
-    # Same-night response: observed / (transmission x true spectrum), in energy units, on the spec-phot wavelengths
-    wave = telluric_fit['wave']
-    transmission = telluric_fit['transmission']
-    with np.errstate(invalid='ignore', divide='ignore'):
-        response = telluric_fit['star_flux'] / (transmission * telluric_fit['true_flux'])
-    tell_spec = np.interp(tw, wave, response) * energy
-    # Smoothed as the spec-phot throughput; hydrogen lines and strong telluric absorption left out
-    good = np.interp(tw, wave, (telluric_fit['mask_recomb'] & (transmission > 0.5)).astype(float)) == 1
-    good &= np.isfinite(tell_spec) & (tell_spec > 0)
-    shape = make_smoothing_spline(tw[good], tell_spec[good], lam=throughput_spline_lam)(tw)
-    # Absolute level from the spec-phot standard
-    keep = clip_edges_mask(tw) & np.isfinite(shape) & (shape > 0) & np.isfinite(tv) & (tv > 0)
-    scale = np.median(tv[keep] / shape[keep])
-    throughput = scale * shape
-
-    fname = Path(outdir) / f'{Path(throughput_file).stem}_{obs_date}.csv'
-    np.savetxt(fname, np.column_stack((tw, throughput)), fmt='%f', delimiter=',')
-    print(f'\n\nwrote same-night throughput curve: {fname}')
-
-    if plot:
-        tell_spec = scale * tell_spec
-        # Spec-phot name from the throughput file (<name>_<GA tag>_throughput.csv)
-        std_name = Path(throughput_file).stem.split('_')[0].replace('-', ' ')
-        std_spec = np.interp(tw, specphot['wave_full'], specphot['ratio']) if specphot is not None else None
-        plot_throughput_curves(tw, tv, std_spec, tell_spec, throughput, f'{std_name} GA{grating_angle:g}',
-                        f'{telluric_fit["name"]} GA{grating_angle:g}', obs_date, show=False)
-
-    return fname
-
-
-def plot_throughput_curves(wave, throughput_std, std_spec, tell_spec, throughput, std_label, tell_label, obs_date, savepath=plot_flux_cal_dir, show=True):
-    '''
-    Top: spec-phot standard and same-night telluric standard spectra (faint) and the throughput T(lambda) applied.
-    Bottom: T(lambda) / spec-phot throughput.
-    '''
+    r = result
+    wave, throughput = r['wave'], r['throughput']
     kept = clip_edges_mask(wave)
-    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(9, 6), sharex=True, gridspec_kw={'height_ratios': [3, 1], 'hspace': 0})
 
-    if std_spec is not None:
-        ax1.plot(wave, std_spec, color='#9a8c98', lw=0.6, alpha=0.3)
-    ax1.plot(wave, tell_spec, color='#86aa8d', lw=0.6, alpha=0.3)
-    ax1.plot(wave, throughput_std, color='#9a8c98', lw=1.2, label=std_label)
-    ax1.plot(wave, throughput, color='black', lw=1.5, label=rf'$T(\lambda)$: {tell_label} shape')
-    lo, hi = np.nanpercentile(np.concatenate([throughput_std[kept], throughput[kept]]), [0, 100])
-    ax1.set_ylim(lo - 0.15 * (hi - lo), hi + 0.15 * (hi - lo))
-    ax1.set_ylabel('throughput', fontsize=15, labelpad=15)
-    ax1.legend(fontsize=11, loc='lower right')
-
-    ax2.plot(wave, throughput / throughput_std, color='black', lw=1.0)
-    ax2.axhline(1, color='grey', lw=0.8, ls='dashed')
-    ax2.set_ylabel('ratio', fontsize=15, labelpad=15)
-    ax2.set_xlabel(r'Wavelength [$\AA$]', fontsize=15, labelpad=15)
-    ax2.set_xlim(wave[kept].min(), wave[kept].max())
-
-    save_dir = os.path.join(savepath, obs_date)
-    os.makedirs(save_dir, exist_ok=True)
-    plt.savefig(os.path.join(save_dir, 'throughput.png'), dpi=500, bbox_inches='tight')
+    fig, ax = plt.subplots(figsize=(9, 4.5))
+    ax.plot(r['wave_full'], r['ratio'], color='#9a8c98', lw=0.6, alpha=0.4)
+    ax.plot(wave, throughput, color='black', lw=1.5, label=f"{r['std_name'].replace('-', ' ')}, GA: {round(r['GA'], 1):g}")
+    lo, hi = np.nanmin(throughput[kept]), np.nanmax(throughput[kept])
+    ax.set_ylim(lo - 0.15 * (hi - lo), hi + 0.15 * (hi - lo))
+    ax.set_xlim(wave[kept].min(), wave[kept].max())
+    ax.set_xlabel(r'Wavelength [$\AA$]', fontsize=15, labelpad=15)
+    ax.set_ylabel('throughput', fontsize=15, labelpad=15)
+    ax.legend(fontsize=11, loc='lower right')
+    if savepath:
+        save_dir = os.path.join(savepath, obs_date, obj_dict['exposure_id']) if obs_date else os.path.join(savepath, obj_dict['exposure_id'])
+        os.makedirs(save_dir, exist_ok=True)
+        plt.savefig(os.path.join(save_dir, 'throughput.png'), dpi=500, bbox_inches='tight')
     plt.show() if show else plt.close()
 
 
@@ -353,23 +283,7 @@ def resolution_from_header(specres_header, wave):
     return R
 
 
-def plot_throughput(throughput_wave, throughput_values, wave_range=None, title='', show=True):
-    '''
-    Plot the system throughput curve, optionally restricted to a data range.
-    '''
-    fig, ax = plt.subplots(figsize=(9, 3.5))
-    ax.plot(throughput_wave, throughput_values, color='black', lw=1.2)
-    ax.set_xlabel(r'Wavelength [$\AA$]', fontsize=13)
-    ax.set_ylabel('throughput', fontsize=13)
-    ax.set_title(title, fontsize=13, pad=15)
-    if wave_range is not None:
-        ax.axvspan(*wave_range, color='grey', alpha=0.15, label='data coverage')
-        ax.legend(fontsize=10)
-    plt.tight_layout()
-    plt.show() if show else plt.close()
-
-
-def plot_flux_calibration(wave, counts, counts_err, flux_cal, flux_cal_err, gpcnt_wave, gpcnt_arr, obj_dict, title='', savepath=plot_flux_cal_dir, obs_date=None, smooth=5, show=True):
+def plot_flux_calibration(wave, counts, counts_err, flux_cal, flux_cal_err, gpcnt_arr, obj_dict, title='', savepath=plot_flux_cal_dir, obs_date=None, smooth=5, show=True):
     '''
     Two-panel flux-calibration diagnostic for a single spectrum.
       top:    input counts/s (+ 1-sigma band, smoothed overlay)
@@ -380,7 +294,7 @@ def plot_flux_calibration(wave, counts, counts_err, flux_cal, flux_cal_err, gpcn
     flux_cal, flux_cal_err (1D arr): calibrated spectrum
     '''
 
-    fig, (ax1, ax2, ax3) = plt.subplots(3, 1, figsize=(10, 6), sharex=True, gridspec_kw={'height_ratios': [3, 3, 1], 'hspace': 0})
+    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(8, 6), sharex=True, gridspec_kw={'hspace': 0})
     ax1.set_title(title, fontsize=15, pad=15)
 
     # top: counts/s
@@ -398,27 +312,21 @@ def plot_flux_calibration(wave, counts, counts_err, flux_cal, flux_cal_err, gpcn
         ax1.set_ylim(lo - pad, hi + pad)
     ax1.legend(fontsize=11, loc='upper right')
 
-    # middle: flux calibrated
+    # bottom: flux calibrated
     ax2.fill_between(wave, flux_cal - flux_cal_err, flux_cal + flux_cal_err, step='mid', color='black', alpha=0.1, linewidth=0.5, zorder=0)
     flux_cal_smooth = median_filter(flux_cal, size=smooth)
     ax2.step(wave, flux_cal, where='mid', color='#86aa8d', alpha=0.2, lw=0.5, zorder=1)
     ax2.step(wave, flux_cal_smooth, where='mid', color='#86aa8d', lw=1.2, zorder=2, label='and flux calibrated')
-    ax2.set_ylabel(r'$F_\lambda$ [erg/s/cm$^2$/$\AA$]', fontsize=13, labelpad=15)
-    ax2.set_xlabel(r'Observed Wavelength [$\AA$]', fontsize=13, labelpad=15)
+    ax2.set_ylabel(r'erg/s/cm$^2$/$\AA$', fontsize=13, labelpad=15)
     finite_f = flux_cal[np.isfinite(flux_cal) & good_pix]
     if finite_f.size:
         lo, hi = np.nanpercentile(finite_f, [4, 99.8])
         pad = 0.2 * (hi - lo)
         ax2.set_ylim(lo - pad, hi + pad)
     ax2.legend(fontsize=11, loc='upper right')
-
-    # bottom: good pixel counts
-    ax3.step(gpcnt_wave, gpcnt_arr, where='mid', color='grey', alpha=0.8, linewidth=0.6)
-    ax3.fill_between(gpcnt_wave, 0, gpcnt_arr, step='mid', color='black', alpha=0.15)
-    ax3.set_ylabel('# good pixels', fontsize=10, labelpad=18)
-    ax3.set_xlabel(r'Observed Wavelength [$\AA$]', fontsize=15, labelpad=15)
-    kept = wave[clip_edges_mask(wave)]   # final product trims these edges off -- don't let them dominate the view
-    ax3.set_xlim(kept.min(), kept.max())
+    ax2.set_xlabel(r'Observed Wavelength [$\AA$]', fontsize=15, labelpad=15)
+    kept = wave[clip_edges_mask(wave)]
+    ax2.set_xlim(kept.min(), kept.max())
 
     plt.tight_layout()
     if savepath:
