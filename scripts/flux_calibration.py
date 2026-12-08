@@ -191,12 +191,13 @@ def load_throughput(throughput_file):
     return curve[:, 0], curve[:, 1]
 
 
-def same_night_throughput(telluric_fit, telluric_name, specphot, throughput_file, obs_date, grating_angle, outdir=throughput_curve_dir, plot=True):
+def same_night_throughput(telluric_fit, telluric_name, specphot, throughput_file, obs_date, grating_angle, outdir=throughput_curve_dir, plot=True, plot_label=None):
     '''
     Throughput with the spec-phot standard's absolute level and the same-night telluric standard's response shape.
 
     telluric_fit: same-night star-model telluric fit (observed and true star spectra, transmission, hydrogen/He I line mask).
     specphot: compute_throughput result of the spec-phot standard (for the plot).
+    plot_label: plot directory name (default obs_date).
     Returns the written throughput file.
     '''
     tw, tv = load_throughput(throughput_file)
@@ -226,7 +227,7 @@ def same_night_throughput(telluric_fit, telluric_name, specphot, throughput_file
         std_name = Path(throughput_file).stem.split('_')[0].replace('-', ' ')
         std_spec = np.interp(tw, specphot['wave_full'], specphot['ratio']) if specphot is not None else None
         plot_throughput_curves(tw, tv, std_spec, scale * tell_spec, throughput, f'{std_name}, GA: {round(grating_angle, 1):g}',
-                               f"{telluric_name.replace('-', ' ')}, GA: {round(grating_angle, 1):g}", obs_date, show=False)
+                               f"{telluric_name.replace('-', ' ')}, GA: {round(grating_angle, 1):g}", plot_label or obs_date, show=False)
 
     return fname
 

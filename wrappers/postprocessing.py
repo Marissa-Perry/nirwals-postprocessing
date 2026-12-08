@@ -5,7 +5,7 @@ import os
 import sys
 from datetime import datetime
 
-from ..scripts.get_NIRWALS_DRP_products import (get_reduced_exposures, get_reduced_spectra, plot_science_reduction_results, plot_ext_spectra_dir)
+from ..scripts.get_NIRWALS_DRP_products import (get_reduced_exposures, get_reduced_spectra, plot_science_reduction_results, plot_ext_spectra_dir, STANDARD_PREFIXES)
 from ..scripts.telluric_correction import (query_star_properties, rayner_std_spec, fit_telluric_star_model, fit_telluric_poly_model, apply_telluric_model, plot_star_telluric_model_fit, plot_poly_telluric_model_fit, plot_telluric_correction, plot_tell_corr_dir)
 from ..scripts.flux_calibration import (compute_throughput, save_throughput, same_night_throughput, flux_calibrate_exposure, plot_throughput_curve, plot_throughput_validation, plot_flux_calibration, processed_data_dir, plot_flux_cal_dir)
 from ..scripts.dither_combine import (combine_dithers, plot_fiber_map, plot_cube_image, plot_coadded_spectrum, clip_edges_mask)
@@ -76,63 +76,43 @@ def plot_reduced_1D_spectra(obs_date):
 # ----------------------------------------------------------------------
 # target / standard identification 
 # ----------------------------------------------------------------------
-def identify_target_and_standard(exposures, exclude=('SKY', 'ARC')):
+def is_standard(object_name):
     """
-    Auto-identify which object(s) on a night are the science target vs. a
-    standard star, purely from exposure counts: the object with the most 
-    exposures is assumed to be the (possibly dithered) science target. 
-    If a second object is present, it's assumed to be a standard.
+    Calibration standard: OBJECT name starts with one of nirwals_pipeline's standard prefixes (e.g., HIP, HD).
+    """
+    return str(object_name).strip().upper().startswith(STANDARD_PREFIXES)
 
-    Returns (target_name, target_exps, standard_name (or None), standard_exps).
+
+def split_objects(exposures, tilt):
     """
-    by_object = {}
+    Science exposures at grating tilt `tilt`, split by object into targets and standards.
+
+    Returns (targets, standards): dicts of object name -> list of exposures.
+    """
+    targets, standards = {}, {}
     for e in exposures.values():
-
-        object_name = e['object']
-        exp_type = e['exp_type']
-
-        # First exclude ARC exposures
-        if object_name in exclude:
+        # Sky (renamed 'SKY') and arc exposures are not Science exposures
+        if e['exp_type'] != 'Science' or e['object'] in ('SKY', 'ARC') or e['grating_tilt'] != tilt:
             continue
-
-        # Exclude associated Sky frames (they use the same 'object' name as the target)
-        if exp_type != 'Science':
-            continue
-        by_object.setdefault(object_name, []).append(e)
-
-    if len(by_object) == 0:
-        raise ValueError('No non-ARC Science exposures found on this night.')
-
-    # only one science observation
-    if len(by_object) == 1:
-        name = next(iter(by_object))
-
-        return name, by_object[name], None, []
-
-    # science + standard star observation
-    if len(by_object) == 2:
-        (n1, e1), (n2, e2) = sorted(by_object.items(), key=lambda kv: -len(kv[1]))  # science target should have longest exposure time
-
-        if len(e1) == len(e2):
-            raise ValueError(
-                f'Found two objects ({n1}, {n2}) with the same number of '
-                'Science exposures on this night -- cannot auto-identify '
-                'which is the science target from exposure counts alone.'
-            )
-
-        return n1, e1, n2, e2
-
-    raise ValueError(
-        f'Found {len(by_object)} Science objects on this night '
-        f'({sorted(by_object)}) -- auto-identification only supports one or two.'
-    )
+        group = standards if is_standard(e['object']) else targets
+        group.setdefault(e['object'], []).append(e)
+    return targets, standards
 
 
-def pick_matching_grating_angle(candidates, target_GA):
+def pick_standard(exposures, tilt, obs_date):
     """
-    Restrict a list of exposures to those sharing the science target's grating angle.
+    The standard star observed at grating tilt `tilt` on obs_date (the first, if there are several).
+
+    Returns (standard_name, standard_exps).
     """
-    return [e for e in candidates if round(e['grating_angle'], 1) == round(target_GA, 1)]
+    _, standards = split_objects(exposures, tilt)
+    if not standards:
+        raise ValueError(f'No standard star at grating tilt {tilt:g} on {obs_date}.')
+    if len(standards) > 1:
+        print(f'\n\nWARNING: {len(standards)} standard stars at grating tilt {tilt:g} on {obs_date} '
+              f'({sorted(standards)}); using {next(iter(standards))}.', end='\n\n')
+    name = next(iter(standards))
+    return name, standards[name]
 
 
 def coadd_bright_fibers_with_ivar(flux_all, sigma_all):
@@ -229,39 +209,28 @@ def fit_telluric_poly(target_exp, target_exposures, polyorder=3, disp=False, plo
 
 def resolve_telluric_correction(args, obs_date_exposures, target_name, sci_exposures):
     """
-    If --telluric-standard-date is passed, Identify a telluric-standard observation 
-    and fit the telluric transmission curve; otherwise fall back to fitting the 
+    If --telluric-standard-date is passed, Identify a telluric-standard observation
+    and fit the telluric transmission curve; otherwise fall back to fitting the
     science target's own spectrum.
+
+    Returns (telluric fit, telluric standard name or None).
     """
     if not args.telluric_standard_date:
         print(f"\n\nTelluric correction: no --telluric-standard-date given -- fitting {target_name}'s "
               'own spectrum with PypeIt poly model', end='\n\n')
-        return fit_telluric_poly(sci_exposures[0], obs_date_exposures, polyorder=args.target_polyorder, obs_date=args.obs_date)
+        return fit_telluric_poly(sci_exposures[0], obs_date_exposures, polyorder=args.target_polyorder, obs_date=args.obs_date), None
 
     if args.telluric_standard_date == args.obs_date:
         tell_exposures = obs_date_exposures
-        _, _, standard_name, standard_exps = identify_target_and_standard(obs_date_exposures)
-        if standard_name is None:
-            raise ValueError(
-                f'--telluric-standard-date matches obs_date, but only one object was found on '
-                f'{args.obs_date} -- expected a science target and a separate standard.'
-            )
     else:
         tell_exposures = get_reduced_exposures(args.telluric_standard_date)
-        standard_name, standard_exps, extra_name, _ = identify_target_and_standard(tell_exposures)
-        if extra_name is not None:
-            raise ValueError(
-                f'Expected a single telluric-standard object on {args.telluric_standard_date}, '
-                f'found two: {standard_name}, {extra_name}.'
-            )
 
-    matches = pick_matching_grating_angle(standard_exps, sci_exposures[0]['grating_angle'])
-    if not matches:
-        raise ValueError(
-            f'No {standard_name} exposure on {args.telluric_standard_date} matches the science '
-            f'grating angle {round(sci_exposures[0]["grating_angle"], 1)}.'
-        )
+    tilt = sci_exposures[0]['grating_tilt']
+    standard_name, matches = pick_standard(tell_exposures, tilt, args.telluric_standard_date)
     standard_exp = matches[0]
+    if standard_exp['cfw'] != sci_exposures[0]['cfw']:
+        print(f'\n\nWARNING: telluric standard {standard_name} camera filter ({standard_exp["cfw"]}) differs from '
+              f'{target_name} ({sci_exposures[0]["cfw"]}).', end='\n\n')
     print()
     print('----------')
     print('TELLURIC STANDARD')
@@ -278,7 +247,7 @@ def resolve_telluric_correction(args, obs_date_exposures, target_name, sci_expos
 
     print(f'\n\nTelluric correction: fitting standard {standard_name} ({args.telluric_standard_date}) with PypeIt star model', end='\n\n')
     fit = fit_telluric_star(standard_exp, standard_name, tell_exposures, polyorder=args.telluric_standard_polyorder, obs_date=args.obs_date)
-    return fit
+    return fit, standard_name
 
 
 # ----------------------------------------------------------------------
@@ -295,19 +264,7 @@ def get_throughput_file(sci_exposures, args, plot=True):
         return None, None
 
     specphot_exposures = get_reduced_exposures(args.specphot_date)
-    specphot_name, specphot_exps, extra_name, _ = identify_target_and_standard(specphot_exposures)
-    if extra_name is not None:
-        raise ValueError(
-            f'Expected a single spec-phot standard object on {args.specphot_date}, '
-            f'found two: {specphot_name}, {extra_name}.'
-        )
-
-    matches = pick_matching_grating_angle(specphot_exps, sci_exposures[0]['grating_angle'])
-    if not matches:
-        raise ValueError(
-            f'No {specphot_name} exposure on {args.specphot_date} matches the science grating angle '
-            f'{round(sci_exposures[0]["grating_angle"], 1)}.'
-        )
+    specphot_name, matches = pick_standard(specphot_exposures, sci_exposures[0]['grating_tilt'], args.specphot_date)
     # Same camera filter as the science: the filter stays in the flat-fielded spectra
     cfw_matches = [e for e in matches if e['cfw'] == sci_exposures[0]['cfw']]
     if not cfw_matches:
@@ -448,10 +405,11 @@ def output_paths(ssc_file, obs_date, suffixes):
     return [outdir / basename.replace('ssc.fits', suffix) for suffix in suffixes]
 
 
-def write_combined_outputs(combined, obs_date, throughput_file, n_coadd_fibers=None, plot=True):
+def write_combined_outputs(combined, obs_date, label, throughput_file, n_coadd_fibers=None, plot=True):
     """
     Write the combined data product (per-fiber spectra as the primary product,
     cube as a secondary) plus a quick-look 1D.
+    label: name of the outputs and plots (<obs_date>_GA<grating tilt>).
     n_coadd_fibers: co-add this many brightest fibers per exposure instead of those with median SNR > 3.
     """
     x, y = combined['x_arcsec'], combined['y_arcsec']
@@ -488,10 +446,10 @@ def write_combined_outputs(combined, obs_date, throughput_file, n_coadd_fibers=N
     wl_bits[(wl_bits & DONOTUSE_BITS) != 0] |= MASK_DONOTUSE
 
     if plot:
-        plot_fiber_map(combined, obs_date, show=False)                              # raw IFU map with colorbar representing target flux
-        plot_fiber_map(combined, obs_date, show=False, aperture_info=extract_info)  # same as above but with 1D co-added fibers highlighted
-        plot_cube_image(combined, obs_date, show=False)                             # plotting resampled exposure (combined dithers if any) onto cube grid (more noisy)
-        plot_coadded_spectrum(combined, flux_1d, sigma_1d, obs_date, show=False,    # quick-look 1D spectrum which is a co-add of fibers indicated in IFU diagnostic plot
+        plot_fiber_map(combined, label, show=False)                              # raw IFU map with colorbar representing target flux
+        plot_fiber_map(combined, label, show=False, aperture_info=extract_info)  # same as above but with 1D co-added fibers highlighted
+        plot_cube_image(combined, label, show=False)                             # plotting resampled exposure (combined dithers if any) onto cube grid (more noisy)
+        plot_coadded_spectrum(combined, flux_1d, sigma_1d, label, show=False,    # quick-look 1D spectrum which is a co-add of fibers indicated in IFU diagnostic plot
                               bunit=(r'erg/s/cm$^2$/$\AA$' if throughput_file else 'counts / s'), extract_info=extract_info,
                               mask=wl_bits)
     flux_1d[(wl_bits & MASK_DONOTUSE) != 0] = np.nan
@@ -499,8 +457,8 @@ def write_combined_outputs(combined, obs_date, throughput_file, n_coadd_fibers=N
     ssc_file = combined['exp']['ssc']['file']
     out_dir = processed_data_dir / obs_date
     out_dir.mkdir(parents=True, exist_ok=True)
-    out_2d = out_dir / f'{obs_date}.reduced.postproc.fits'
-    out_1d = out_dir / f'{obs_date}.reduced.postproc_1Dspec.fits'
+    out_2d = out_dir / f'{label}.reduced.postproc.fits'
+    out_1d = out_dir / f'{label}.reduced.postproc_1Dspec.fits'
 
     # 2D product (row-stacked spectra + cube)
     write_postprocessed_fits(combined, str(out_2d), throughput_file=throughput_file)
@@ -522,6 +480,8 @@ def write_combined_outputs(combined, obs_date, throughput_file, n_coadd_fibers=N
 def parse_args():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('obs_date', help='YYYYMMDD of the science observation to postprocess')
+    p.add_argument('--grating-angle', type=float, default=None,
+                    help='Post-process only the science target at this grating tilt (GRTILT, e.g. 29.5). Omit to post-process every grating tilt with a science target.')
 
     p.add_argument('--telluric-standard-date', default=None,
                     help='YYYYMMDD a telluric-standard star was observed on (same night as obs_date if equal to it). Omit to fit the science target\'s own spectrum instead.')
@@ -560,14 +520,30 @@ def run(args):
 
     exposures = get_reduced_exposures(args.obs_date)
 
-    target_name, sci_exposures, extra_name, _ = identify_target_and_standard(exposures)
-    if extra_name is not None and args.telluric_standard_date and args.telluric_standard_date != args.obs_date:
-        raise ValueError(
-            f'Found two objects on {args.obs_date} ({target_name}, {extra_name}) but '
-            f'--telluric-standard-date does not match obs_date -- pass '
-            f'--telluric-standard-date {args.obs_date} if {extra_name} is a telluric standard '
-            'observed the same night, otherwise check the data.'
-        )
+    # Each grating tilt with a science target is post-processed on its own
+    tilts = sorted({e['grating_tilt'] for e in exposures.values() if e['exp_type'] == 'Science'
+                    and e['object'] not in ('SKY', 'ARC') and not is_standard(e['object'])})
+    if args.grating_angle is not None:
+        tilts = [t for t in tilts if t == args.grating_angle]
+    if not tilts:
+        raise ValueError(f'No science target on {args.obs_date}'
+                         + (f' at grating tilt {args.grating_angle:g}.' if args.grating_angle is not None else '.'))
+
+    for tilt in tilts:
+        run_grating_tilt(args, exposures, tilt)
+
+
+def run_grating_tilt(args, exposures, tilt):
+    """
+    Post-process the science target observed at one grating tilt.
+    """
+    label = f'{args.obs_date}_GA{tilt:g}'
+    print(f'\n\n========== {label} ==========', end='\n\n')
+
+    targets, _ = split_objects(exposures, tilt)
+    if len(targets) > 1:
+        raise ValueError(f'{len(targets)} science targets at grating tilt {tilt:g} on {args.obs_date} ({sorted(targets)}).')
+    target_name, sci_exposures = next(iter(targets.items()))
 
     n_dithers = len(sci_exposures)
     print(f'\n\nscience target: {target_name}\nfound {n_dithers} exposure(s) on {args.obs_date}'
@@ -578,13 +554,13 @@ def run(args):
               '(still cubed and written as combined outputs).')
         sci_exposures = sci_exposures[:1]
 
-    telluric_fit = resolve_telluric_correction(args, exposures, target_name, sci_exposures)
+    telluric_fit, telluric_name = resolve_telluric_correction(args, exposures, target_name, sci_exposures)
     throughput_file, specphot = get_throughput_file(sci_exposures, args)
     # Spec-phot standard from another night: response shape from the same-night telluric standard
     if throughput_file is not None and args.specphot_date != args.obs_date and args.telluric_standard_date == args.obs_date:
-        print(f'\n\nFlux calibration: {extra_name} response shape scaled to the spec-phot throughput level', end='\n\n')
-        throughput_file = same_night_throughput(telluric_fit, extra_name, specphot, throughput_file, args.obs_date,
-                                                sci_exposures[0]['grating_angle'])
+        print(f'\n\nFlux calibration: {telluric_name} response shape scaled to the spec-phot throughput level', end='\n\n')
+        throughput_file = same_night_throughput(telluric_fit, telluric_name, specphot, throughput_file, args.obs_date,
+                                                sci_exposures[0]['grating_angle'], plot_label=label)
 
     per_exposure_results = [
         process_single_exposure(exp, exposures, telluric_fit, throughput_file=throughput_file, obs_date=args.obs_date)
@@ -592,7 +568,7 @@ def run(args):
     ]
 
     combined = combine_dithers(per_exposure_results)
-    write_combined_outputs(combined, args.obs_date, throughput_file, n_coadd_fibers=args.n_coadd_fibers)
+    write_combined_outputs(combined, args.obs_date, label, throughput_file, n_coadd_fibers=args.n_coadd_fibers)
 
 
 if __name__ == '__main__':

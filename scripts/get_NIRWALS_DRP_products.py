@@ -33,7 +33,10 @@ os.makedirs(plot_ext_spectra_dir, exist_ok=True)
 # e-/ADU value -- see nirwals_pipeline's science_reduce.json notes); read the same
 # gain_default nirwals_pipeline's own extraction uses, instead of the header
 with open(pipeline_config_file) as f:
-    PIPELINE_GAIN_DEFAULT = json.load(f)['extract']['gain_default']
+    pipeline_config = json.load(f)
+PIPELINE_GAIN_DEFAULT = pipeline_config['extract']['gain_default']
+# OBJECT name prefixes of calibration standards, same as nirwals_pipeline's
+STANDARD_PREFIXES = tuple(p.upper() for p in pipeline_config['sky_scaling']['skip_for_objects'])
 
 def load_fiber_map_dict(map_file=fiber_map_file, verbose=False):
     '''
@@ -140,6 +143,7 @@ def exposure_dict(filepath, product_type='science'):
             'airmass': airmass, 
             'gain': PIPELINE_GAIN_DEFAULT,
             'grating_angle': hdr('GRRANGLE'),
+            'grating_tilt': hdr('GRTILT'),      # set grating angle
             'pupil_start': hdr('PUPSTA'),
             'pupil_end': hdr('PUPEND'),
             'ngroups': hdr('NGROUPS'),
@@ -208,6 +212,7 @@ def get_reduced_exposures(obs_date, suffixes=('ssc', 'cf', 'a'), root=pipeline_r
         'airmass',
         'gain',
         'grating_angle',
+        'grating_tilt',
         'pupil_start',
         'pupil_end',
         'ra',
@@ -255,6 +260,7 @@ def get_reduced_exposures(obs_date, suffixes=('ssc', 'cf', 'a'), root=pipeline_r
         # rename sky frame exposures from OBJECT to SKY 
         # identifying sky exposures based on whether they have a ssc intermediate data product
         if ('ssc' not in intermediate_data_products) and (exp['object'] != 'ARC'):
+            exp['sky_object'] = exp['object']   # target the sky frame belongs to
             exp['object'] = 'SKY'
 
     return exposures
@@ -276,11 +282,12 @@ def variance_from_ivar(ivar, row_idx=None):
 
 def find_matching_sky(target_exp, exposures, tol=1.0):
     '''
-    Find the SKY exposure whose exptime matches target_exp's, within tol seconds.
+    Find the SKY exposure of target_exp's object and grating tilt whose exptime matches target_exp's, within tol seconds.
     Returns the sky exposure dict, or None.
     '''
     for exp_id, exp in exposures.items():
-        if (exp['object'] == 'SKY') and (abs(exp['exptime'] - target_exp['exptime']) <= tol) and (round(exp['grating_angle'],1) == round(target_exp['grating_angle'],1)):
+        if ((exp['object'] == 'SKY') and (exp.get('sky_object') == target_exp['object'])
+                and (abs(exp['exptime'] - target_exp['exptime']) <= tol) and (exp['grating_tilt'] == target_exp['grating_tilt'])):
             return exp
     return None
 
