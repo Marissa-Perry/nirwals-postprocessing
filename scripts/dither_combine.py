@@ -33,8 +33,8 @@ GAUSSIAN_SIGMA_PIXELS = 1.1 / OUT_ARCSEC_PER_PIXEL
 RLIM_PIXELS = 1.5 / OUT_ARCSEC_PER_PIXEL
 
 # clipping edges of data
-CLIP_WAVE_BLUE_RANGE = 110  # [A]
-CLIP_WAVE_RED_RANGE = 150   # [A]
+CLIP_WAVE_BLUE_RANGE = 50  # [A]
+CLIP_WAVE_RED_RANGE = 50   # [A]
 
 
 def clip_edges_mask(wave, blue_wav_clip=CLIP_WAVE_BLUE_RANGE, red_wav_clip=CLIP_WAVE_RED_RANGE):
@@ -319,7 +319,7 @@ def plot_coadded_spectrum(combined, flux_1d, sigma_1d, obs_date, savepath=plot_d
                          zorder=0, label=f'low telluric transmission < {TELL_MIN:g}')
         ax1.fill_between(wave, 0, 1, where=(mask & MASK_SKYLINE) != 0, step='mid', transform=shade, color='orange', alpha=0.3, lw=0,
                          zorder=0, label=fr'strong skyline (> {SKY_NSIG:g}$\sigma$)')
-    ax1.legend(fontsize=9, loc='upper right')
+    ax1.legend(fontsize=9, loc='upper left')
 
     # Bottom: as written
     ax2.step(wave, flux_out, where='mid', color='black', linewidth=0.5, zorder=2)
@@ -331,8 +331,10 @@ def plot_coadded_spectrum(combined, flux_1d, sigma_1d, obs_date, savepath=plot_d
     if finite.size:
         lo, hi = np.percentile(finite, [1, 99])
         pad = 1.1 * (hi - lo)
-        ax1.set_ylim(lo - pad, hi + pad)
-        ax2.set_ylim(lo - pad, hi + pad)
+        # extra 10% headroom for the legend
+        top = hi + pad + 0.1 * (hi - lo + 2 * pad)
+        ax1.set_ylim(lo - pad, top)
+        ax2.set_ylim(lo - pad, top)
     ax2.set_xlim(wave.min(), wave.max())
 
     if savepath:
