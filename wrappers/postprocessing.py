@@ -11,7 +11,7 @@ from ..scripts.flux_calibration import (compute_throughput, save_throughput, sam
 from ..scripts.dither_combine import (combine_dithers, plot_fiber_map, plot_cube_image, plot_coadded_spectrum, clip_edges_mask)
 from ..scripts.data_products import write_postprocessed_fits, write_1d_fits
 from ..scripts.fiber_coadd import (select_fibers_by_peak_snr, coadd_fibers, half_light_radius_rough_estimate, coadd_fibers_averaged, select_snr_fibers, select_brightest_fibers, saturated_fibers, plot_fiber_selection, plot_cumulative_flux_coadd)
-from ..scripts.bitmask import (MASK_BADPIX, MASK_SKYLINE, MASK_LOWTELL, MASK_DONOTUSE, DONOTUSE_BITS, TELL_MIN, SKY_NSIG)
+from ..scripts.bitmask import (MASK_BADPIX, MASK_SKYLINE, MASK_LOWTELL, MASK_DONOTUSE, DONOTUSE_BITS, TELL_MIN, SKY_NSIG, N_FWHM)
 
 HE_I_LINES = [10314.0]
 
@@ -414,10 +414,15 @@ def process_single_exposure(sci_exp, exposures, telluric_fit, throughput_file=No
         base = np.nanmedian(sky1d)
         scat = 1.4826 * np.nanmedian(np.abs(sky1d - base))          # robust scatter (MAD)
         core = np.isfinite(sky1d) & (scat > 0) & (sky1d > base + SKY_NSIG * scat)
-        # line wings: one pixel on each side
+        # line wings: N_FWHM line FWHM on each side (one pixel without a spectral resolution)
+        n_pix = 1
+        if specres is not None:
+            fwhm_pix = np.nanmedian(wave / specres) / np.nanmedian(np.diff(wave))
+            n_pix = max(1, int(np.ceil(N_FWHM * fwhm_pix)))
         sky_line = core.copy()
-        sky_line[1:] |= core[:-1]
-        sky_line[:-1] |= core[1:]
+        for k in range(1, n_pix + 1):
+            sky_line[k:] |= core[:-k]
+            sky_line[:-k] |= core[k:]
         bitmask[:, sky_line] |= MASK_SKYLINE
     low_tell = ~np.isfinite(tellcorr) | (tellcorr < TELL_MIN)
     bitmask[:, low_tell] |= MASK_LOWTELL
