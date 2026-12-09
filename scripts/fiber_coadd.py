@@ -146,21 +146,50 @@ def select_brightest_fibers(flux_all, wave_mask, n_fibers, n_dither):
     return selected
 
 
+def sum_fibers(flux, sigma=None, max_missing=0.5):
+    '''
+    Sum of fibers (rows) at each wavelength, scaled up for unusable fiber pixels.
+    Fibers are unusable where they carry more than max_missing.
+
+    Without sigma, usable pixels are those with finite flux, and the returned sigma is None.
+
+    Returns (flux, sigma, ngood)
+    '''
+    good = np.isfinite(flux)
+    if sigma is not None:
+        good &= np.isfinite(sigma) & (sigma > 0)
+    # each fiber's share of the summed flux (equal shares if the fibers carry no net flux)
+    share = np.clip(np.nan_to_num(np.nanmedian(np.where(good, flux, np.nan), axis=1)), 0, None)
+    if share.sum() <= 0:
+        share = np.ones(flux.shape[0])
+    present = np.sum(share[:, None] * good, axis=0) / share.sum()
+
+    total = np.nansum(np.where(good, flux, np.nan), axis=0)
+    ok = present >= 1 - max_missing
+    with np.errstate(invalid='ignore', divide='ignore'):
+        total = np.where(ok, total / present, np.nan)
+    total_sigma = None
+    if sigma is not None:
+        total_sigma = np.sqrt(np.nansum(np.where(good, sigma, np.nan) ** 2, axis=0))
+        with np.errstate(invalid='ignore', divide='ignore'):
+            total_sigma = np.where(ok, total_sigma / present, np.nan)
+    return total, total_sigma, good.sum(axis=0)
+
+
 def coadd_fibers(flux_all, sigma_all, fibers):
     '''
-    Co-add IFU source fibers. 
+    Co-add IFU source fibers.
     '''
 
-    flux = np.nansum(flux_all[fibers], axis=0)
-    sigma = np.sqrt(np.nansum(sigma_all[fibers]**2, axis=0))
+    flux, sigma, _ = sum_fibers(flux_all[fibers], sigma_all[fibers])
     return flux, sigma
 
 def coadd_fibers_averaged(flux_all, sigma_all, fibers, n_dither):
     '''
     Flux-conserving co-add across dithered exposures.
 
-    Within each exposure the in-region fibres are summed, then the per-exposure spectra are inverse-variance averaged. 
-    Bad fibers do not contribute.
+    Within each exposure the in-region fibres are summed, 
+    then the per-exposure spectra are inverse-variance averaged.
 
     Returns (flux, sigma, ngood)
     '''
@@ -171,16 +200,12 @@ def coadd_fibers_averaged(flux_all, sigma_all, fibers, n_dither):
     for e in range(n_dither):
         sl = slice(e * n_fib, (e + 1) * n_fib)
         m = fibers[sl]
-        f_block = flux_all[sl][m]
-        s_block = sigma_all[sl][m]
-        # usable only where sigma is finite and positive (bad pixels have NaN sigma)
-        gp_block = np.isfinite(s_block) & (s_block > 0)
-        ngood += gp_block.sum(axis=0)
-        # mask the flux too (not just sigma) so bad-pixel flux can't leak into the sum
-        flux_e = np.nansum(np.where(gp_block, f_block, np.nan), axis=0)
-        sig_e = np.sqrt(np.nansum(np.where(gp_block, s_block, np.nan) ** 2, axis=0))
-        ivar_e = np.zeros_like(sig_e)
+        flux_e, sig_e, ngood_e = sum_fibers(flux_all[sl][m], sigma_all[sl][m])
         gp = np.isfinite(sig_e) & (sig_e > 0)
+        # good fibre-pixels only where this exposure's sum is usable
+        ngood += np.where(gp, ngood_e, 0)
+        flux_e = np.nan_to_num(flux_e)
+        ivar_e = np.zeros_like(sig_e)
         ivar_e[gp] = 1.0 / sig_e[gp] ** 2
         num = num + flux_e * ivar_e
         den = den + ivar_e

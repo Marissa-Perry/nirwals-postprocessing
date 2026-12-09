@@ -7,7 +7,7 @@ from pathlib import Path
 import glob
 import os
 
-from .fiber_coadd import select_fibers_by_completeness
+from .fiber_coadd import select_fibers_by_completeness, sum_fibers
 from .dither_combine import clip_edges_mask
 
 # -------- filepath params ----------
@@ -90,7 +90,7 @@ def compute_throughput(spec_phot_obs, spec_phot_name,
 
     # select + sum fibers up to a target flux completeness
     ws = select_fibers_by_completeness(data, completeness=completeness)
-    sumf = np.nansum(data[ws, :], axis=0)
+    sumf, _, _ = sum_fibers(data[ws, :])
 
     # --- reference standard -> J/pixel on obs grid ---
     telarea = mirror_collecting_area * (spec_phot_obs['pupil_start'] + spec_phot_obs['pupil_end']) / 2.0

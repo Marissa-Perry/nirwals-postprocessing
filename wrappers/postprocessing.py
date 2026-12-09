@@ -128,6 +128,9 @@ def coadd_bright_fibers_with_ivar(flux_all, sigma_all):
     ivar = np.zeros_like(flux)
     ivar[gpm] = 1.0 / sigma[gpm] ** 2
     gpm &= np.isfinite(ivar) & (ivar < 1e40)  # drop inf ivar
+    # Masked pixels: zero flux and ivar (PypeIt's fits fail on NaN flux, even when masked)
+    flux = np.where(gpm, flux, 0.)
+    ivar = np.where(gpm, ivar, 0.)
 
     return flux, sigma, ivar, gpm, fibers
 

@@ -331,7 +331,15 @@ def get_reduced_spectra(sci_exp, all_exp):
         var_sky = interp1d(np.asarray(sa['wave'], float), variance_from_ivar(sa['ivar'][sa_obj], sky_idx), axis=1, bounds_error=False, fill_value=np.nan)(wave)
         total_var = var_obj + var_sky   # sky subtraction adds sky Poisson noise
 
-    return wave, flux_all, np.sqrt(total_var), ifu_ids
+    sigma_all = np.sqrt(total_var)
+    # Unusable pixels (MASK set or no valid variance) carry no flux
+    bad = ~np.isfinite(sigma_all) | ~(sigma_all > 0)
+    if ssc.get('mask') is not None:
+        bad |= np.asarray(ssc['mask']) != 0
+    flux_all = np.where(bad, np.nan, flux_all)
+    sigma_all = np.where(bad, np.nan, sigma_all)
+
+    return wave, flux_all, sigma_all, ifu_ids
 
 def plot_science_reduction_results(obs_date, outdir=plot_ext_spectra_dir, smooth=10, show=False, root=pipeline_root):
     """
