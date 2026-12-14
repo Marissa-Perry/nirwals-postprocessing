@@ -5,7 +5,6 @@ from astropy.coordinates import SkyCoord
 import astropy.units as u
 import matplotlib.pyplot as plt
 from scipy.ndimage import median_filter
-from scipy.interpolate import interp1d
 from pathlib import Path
 import glob
 import os
@@ -260,7 +259,6 @@ def get_reduced_exposures(obs_date, suffixes=('ssc', 'cf', 'a'), root=pipeline_r
         # rename sky frame exposures from OBJECT to SKY 
         # identifying sky exposures based on whether they have a ssc intermediate data product
         if ('ssc' not in intermediate_data_products) and (exp['object'] != 'ARC'):
-            exp['sky_object'] = exp['object']   # target the sky frame belongs to
             exp['object'] = 'SKY'
 
     return exposures
@@ -280,24 +278,11 @@ def variance_from_ivar(ivar, row_idx=None):
     return var
 
 
-def find_matching_sky(target_exp, exposures, tol=1.0):
-    '''
-    Find the SKY exposure of target_exp's object and grating tilt whose exptime matches target_exp's, within tol seconds.
-    Returns the sky exposure dict, or None.
-    '''
-    for exp_id, exp in exposures.items():
-        if ((exp['object'] == 'SKY') and (exp.get('sky_object') == target_exp['object'])
-                and (abs(exp['exptime'] - target_exp['exptime']) <= tol) and (exp['grating_tilt'] == target_exp['grating_tilt'])):
-            return exp
-    return None
-
-
 def get_reduced_spectra(sci_exp, all_exp):
     '''
-    Flux + sigma for one reduced science exposure, built from the reduced IVAR:
-    the object variance (from the 'a' product) plus, when a matching sky exposure
-    exists, the sky variance -- both interpolated onto the ssc grid and joined to
-    ssc's fibers by IFU_ID (the 'a' product carries all fibers, ssc only object ones).
+    Flux + sigma for one reduced science exposure, both from its sky-subtracted (ssc) product. The ssc IVAR holds the
+    full noise model: extraction (shot + read noise, flat-fielded), sky frame (scaled), skyline and sky-continuum
+    fit uncertainties.
     '''
     ssc = sci_exp['ssc']
     wave = ssc['wave']
@@ -305,33 +290,10 @@ def get_reduced_spectra(sci_exp, all_exp):
     ifu_ids = ssc['ifu_id']
     if ifu_ids is None:
         raise ValueError(f"FIBERMAP extension missing from {ssc['file']}: re-reduce with nirwalsreduce.py.")
+    if ssc.get('ivar') is None:
+        raise ValueError(f"IVAR extension missing from {ssc['file']}: re-reduce with nirwalsreduce.py.")
 
-    # object variance from the 'a' product, joined to ssc's fibers, interpolated onto the ssc grid
-    a = sci_exp['a']
-    if a['ifu_id'] is None or a['fiber_type'] is None:
-        raise ValueError(f"FIBERMAP extension missing from {a['file']}: re-reduce with nirwalsreduce.py.")
-    a_obj = a['fiber_type'] == 'obj'
-    idx = pd.Index(a['ifu_id'][a_obj]).get_indexer(ifu_ids)
-    if (idx == -1).any():
-        missing = np.asarray(ifu_ids)[idx == -1]
-        raise ValueError(f"IFU_ID(s) {missing.tolist()} from {ssc['file']} not found in {a['file']}.")
-    var_obj = interp1d(np.asarray(a['wave'], float), variance_from_ivar(a['ivar'][a_obj], idx), axis=1, bounds_error=False, fill_value=np.nan)(wave)
-
-    total_var = var_obj
-    sky_exp = find_matching_sky(sci_exp, all_exp)
-    if sky_exp is not None:
-        sa = sky_exp['a']
-        if sa['ifu_id'] is None or sa['fiber_type'] is None:
-            raise ValueError(f"FIBERMAP extension missing from {sa['file']}: re-reduce with nirwalsreduce.py.")
-        sa_obj = sa['fiber_type'] == 'obj'
-        sky_idx = pd.Index(sa['ifu_id'][sa_obj]).get_indexer(ifu_ids)
-        if (sky_idx == -1).any():
-            missing = np.asarray(ifu_ids)[sky_idx == -1]
-            raise ValueError(f"IFU_ID(s) {missing.tolist()} from {ssc['file']} not found in {sa['file']}.")
-        var_sky = interp1d(np.asarray(sa['wave'], float), variance_from_ivar(sa['ivar'][sa_obj], sky_idx), axis=1, bounds_error=False, fill_value=np.nan)(wave)
-        total_var = var_obj + var_sky   # sky subtraction adds sky Poisson noise
-
-    sigma_all = np.sqrt(total_var)
+    sigma_all = np.sqrt(variance_from_ivar(ssc['ivar']))
     # Unusable pixels (MASK set or no valid variance) carry no flux
     bad = ~np.isfinite(sigma_all) | ~(sigma_all > 0)
     if ssc.get('mask') is not None:
