@@ -188,7 +188,13 @@ def fit_telluric_poly(target_exp, target_exposures, polyorder=3, disp=False, plo
     Poly-model telluric fit, fit directly to a co-added spectrum (target or spec-phot standard).
     """
     wave, flux_all, sigma_all, ifu_ids = get_reduced_spectra(target_exp, target_exposures)
-    flux, sigma, ivar, gpm, fibers = coadd_bright_fibers_with_ivar(flux_all, sigma_all)
+    # Saturated fibers carry readout-channel discontinuities: left out of the co-add
+    saturated = saturated_fibers(flux_all, target_exp['exptime'], clip_edges_mask(wave))
+    if saturated.any():
+        print(f'\n\n{target_exp["object"]}: {saturated.sum()} saturated fiber(s) left out of the co-add (IFU {list(np.asarray(ifu_ids)[saturated])})', end='\n\n')
+    unsaturated = np.flatnonzero(~saturated)
+    flux, sigma, ivar, gpm, fibers = coadd_bright_fibers_with_ivar(flux_all[unsaturated], sigma_all[unsaturated])
+    fibers = unsaturated[fibers]
     gpm = gpm & clip_edges_mask(wave)   # trim detector edges (same clip applied to the final product for target)
     median_specres = np.median(target_exp['ssc']['spec_res'])   # get the median spectral resolution for center of model bounds
     upper_specres_frac = max(target_exp['ssc']['spec_res']) / median_specres  # fractional bound edges for model
@@ -231,9 +237,6 @@ def resolve_telluric_correction(args, obs_date_exposures, target_name, sci_expos
     tilt = sci_exposures[0]['grating_tilt']
     standard_name, matches = pick_standard(tell_exposures, tilt, args.telluric_standard_date)
     standard_exp = matches[0]
-    if standard_exp['cfw'] != sci_exposures[0]['cfw']:
-        print(f'\n\nWARNING: telluric standard {standard_name} camera filter ({standard_exp["cfw"]}) differs from '
-              f'{target_name} ({sci_exposures[0]["cfw"]}).', end='\n\n')
     print()
     print('----------')
     print('TELLURIC STANDARD')
@@ -268,12 +271,8 @@ def get_throughput_file(sci_exposures, args, plot=True):
 
     specphot_exposures = get_reduced_exposures(args.specphot_date)
     specphot_name, matches = pick_standard(specphot_exposures, sci_exposures[0]['grating_tilt'], args.specphot_date)
-    # Same camera filter as the science: the filter stays in the flat-fielded spectra
-    cfw_matches = [e for e in matches if e['cfw'] == sci_exposures[0]['cfw']]
-    if not cfw_matches:
-        print(f'\n\nWARNING: no {specphot_name} exposure on {args.specphot_date} matches the science camera filter '
-              f'({sci_exposures[0]["cfw"]}); using {matches[0]["cfw"]}.', end='\n\n')
-    specphot_exp = (cfw_matches or matches)[0]
+    # Flat-fielding removes the camera filter's response: any grating-angle match serves
+    specphot_exp = matches[0]
     print()
     print('----------')
     print('SPEC-PHOT')
