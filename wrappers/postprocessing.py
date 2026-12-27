@@ -4,6 +4,7 @@ import numpy as np
 import os
 import sys
 from datetime import datetime
+from scipy.ndimage import median_filter
 
 from ..scripts.get_NIRWALS_DRP_products import (get_reduced_exposures, get_reduced_spectra, plot_science_reduction_results, plot_ext_spectra_dir, STANDARD_PREFIXES)
 from ..scripts.telluric_correction import (query_star_properties, rayner_std_spec, fit_telluric_star_model, fit_telluric_poly_model, apply_telluric_model, plot_star_telluric_model_fit, plot_poly_telluric_model_fit, plot_telluric_correction, plot_tell_corr_dir)
@@ -11,7 +12,7 @@ from ..scripts.flux_calibration import (compute_throughput, save_throughput, flu
 from ..scripts.dither_combine import (combine_dithers, plot_fiber_map, plot_cube_image, plot_coadded_spectrum, clip_edges_mask)
 from ..scripts.data_products import write_postprocessed_fits, write_1d_fits
 from ..scripts.fiber_coadd import (select_fibers_by_peak_snr, coadd_fibers, half_light_radius_rough_estimate, coadd_fibers_averaged, select_snr_fibers, select_brightest_fibers, saturated_fibers, plot_fiber_selection, plot_cumulative_flux_coadd)
-from ..scripts.bitmask import (MASK_BADPIX, MASK_SKYLINE, MASK_LOWTELL, MASK_DONOTUSE, DONOTUSE_BITS, TELL_MIN, SKY_NSIG, N_FWHM)
+from ..scripts.bitmask import (MASK_BADPIX, MASK_SKYLINE, MASK_LOWTELL, MASK_DONOTUSE, DONOTUSE_BITS, TELL_MIN, SKY_NSIG, N_FWHM, BADPIX_NSIG, BADPIX_WIN)
 
 HE_I_LINES = [10314.0]
 
@@ -321,7 +322,31 @@ def get_throughput_file(sci_exposures, args, plot=True):
 # ----------------------------------------------------------------------
 # per-exposure processing
 # ----------------------------------------------------------------------
-def process_single_exposure(sci_exp, exposures, telluric_fit, throughput_file=None, fibfil=0.62, plot=True, obs_date=None):
+def isolated_outliers(flux, nsig=BADPIX_NSIG, win=BADPIX_WIN):
+    """
+    Single pixels further than nsig robust sigma (MAD) from each fiber's running median.
+    """
+    outlier = np.zeros(flux.shape, dtype=bool)
+    x = np.arange(flux.shape[1])
+    for i, f in enumerate(flux):
+        ok = np.isfinite(f)
+        if ok.sum() < win:
+            continue
+        # running median over the NaN-interpolated spectrum
+        resid = f - median_filter(np.interp(x, x[ok], f[ok]), size=win, mode='nearest')
+        scat = 1.4826 * np.median(np.abs(resid[ok] - np.median(resid[ok])))
+        if not scat > 0:
+            continue
+        high = ok & (np.abs(np.nan_to_num(resid)) > nsig * scat)
+        # single pixels only: lines span the resolution element
+        neighbor = np.zeros_like(high)
+        neighbor[1:] |= high[:-1]
+        neighbor[:-1] |= high[1:]
+        outlier[i] = high & ~neighbor
+    return outlier
+
+
+def process_single_exposure(sci_exp, exposures, telluric_fit, throughput_file=None, fibfil=0.62, plot=True, obs_date=None, clip_badpix=False):
     """
     Apply telluric correction (and flux calibration, if throughput_file is given) to one science exposure's full per-fiber 2D spectrum.
     """
@@ -351,7 +376,14 @@ def process_single_exposure(sci_exp, exposures, telluric_fit, throughput_file=No
                                    good_fibers_1d, sci_exp, obs_date=obs_date, show=False)
     else:
         flux, sigma = tcorr['flux'], tcorr['sigma']
- 
+
+    # Isolated outlier pixels (bad pixels missing from the BPM) carry no flux
+    outlier = isolated_outliers(flux) if clip_badpix else np.zeros(flux.shape, dtype=bool)
+    if outlier.any():
+        print(f'\n\n{sci_exp["exposure_id"]}: {outlier.sum()} isolated outlier pixel(s) clipped', end='\n\n')
+    flux = np.where(outlier, np.nan, flux)
+    sigma = np.where(outlier, np.nan, sigma)
+
     # --- extra per-exposure products for the MaNGA-style 2D FITS (read from the reduced extensions) ---
     ssc = sci_exp['ssc']
 
@@ -383,6 +415,7 @@ def process_single_exposure(sci_exp, exposures, telluric_fit, throughput_file=No
         bitmask[:, sky_line] |= MASK_SKYLINE
     low_tell = ~np.isfinite(tellcorr) | (tellcorr < TELL_MIN)
     bitmask[:, low_tell] |= MASK_LOWTELL
+    bitmask[outlier] |= MASK_BADPIX
     bitmask[(bitmask & DONOTUSE_BITS) != 0] |= MASK_DONOTUSE
 
     obsinfo = {'exposure_id': sci_exp['exposure_id'], 'exptime': ssc.get('exptime'),
@@ -498,6 +531,9 @@ def parse_args():
     p.add_argument('--no-dithers', action='store_true',
                     help='Use only the first exposure instead of combining all dithered exposures. A single-exposure cube is still built and written as the usual combined outputs (cube + 1D + plots).')
 
+    p.add_argument('--clip-badpix', action='store_true',
+                    help=f'Mask isolated single pixels > {BADPIX_NSIG:g} sigma (MAD) from each fiber\'s {BADPIX_WIN}-pixel running median (bad pixels missing from the BPM).')
+
     p.add_argument('--n-coadd-fibers', type=int, default=None,
                     help='Co-add this many brightest fibers per exposure for the 1D spectrum. Omit to co-add fibers with median SNR > 3.')
 
@@ -537,7 +573,7 @@ def run_grating_tilt(args, exposures, tilt):
     """
     Post-process the science target observed at one grating tilt.
     """
-    label = f'{args.obs_date}_GA{tilt:g}'
+    label = f'{args.obs_date}_GA{tilt:.1f}'
     print(f'\n\n========== {label} ==========', end='\n\n')
 
     targets, _ = split_objects(exposures, tilt)
@@ -558,7 +594,7 @@ def run_grating_tilt(args, exposures, tilt):
     throughput_file = get_throughput_file(sci_exposures, args)
 
     per_exposure_results = [
-        process_single_exposure(exp, exposures, telluric_fit, throughput_file=throughput_file, obs_date=args.obs_date)
+        process_single_exposure(exp, exposures, telluric_fit, throughput_file=throughput_file, obs_date=args.obs_date, clip_badpix=args.clip_badpix)
         for exp in sci_exposures
     ]
 

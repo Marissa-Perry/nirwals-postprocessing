@@ -2,9 +2,11 @@
 TELL_MIN = 0.60      # TELLURIC below this transmission
 SKY_NSIG = 50.0      # SKYLINE where sky > median + SKY_NSIG * MAD
 N_FWHM = 0.5         # this many line FWHM(s) are flagged on each side of a skyline
+BADPIX_NSIG = 50.0   # BADPIX where |flux - running median| > BADPIX_NSIG * MAD (single pixels, --clip-badpix)
+BADPIX_WIN = 50      # running median width [pixels]
 
 MASKBITS = {
-    'BADPIX':      (1, 'no valid extraction (reduced MASK)'),
+    'BADPIX':      (1, f'no valid extraction (reduced MASK) or isolated outlier pixel (> {BADPIX_NSIG:g} sigma, --clip-badpix)'),
     'SKYLINE':     (2, f'strong OH sky line (sky > {SKY_NSIG:g} sigma, +{N_FWHM:g} FWHM each side)'),
     'TELLURIC': (4, f'telluric transmission < {TELL_MIN:g}'),
     'DONOTUSE':    (8, 'do not use for analysis (= BADPIX, SKYLINE or TELLURIC)'),

@@ -7,7 +7,7 @@ import os
 import numpy as np
 import pandas as pd
 
-from ..scripts.bitmask import MASK_DONOTUSE, MASK_SKYLINE, MASK_LOWTELL, SKY_NSIG, TELL_MIN
+from ..scripts.bitmask import MASK_BADPIX, MASK_DONOTUSE, MASK_SKYLINE, MASK_LOWTELL, SKY_NSIG, TELL_MIN
 from astropy.io import fits
 from pathlib import Path
 import matplotlib.pyplot as plt
@@ -312,13 +312,15 @@ def plot_coadded_spectrum(combined, flux_1d, sigma_1d, obs_date, savepath=plot_d
     ax1.step(wave, flux_1d, where='mid', color='black', linewidth=0.5, zorder=2)
     ax1.fill_between(wave, flux_1d - sigma_1d, flux_1d + sigma_1d, step='mid', color='grey', alpha=0.6, zorder=1)
     shade = ax1.get_xaxis_transform()
-    ax1.axvspan(wave.min(), wave.min() + CLIP_WAVE_BLUE_RANGE, color='lightcoral', alpha=0.25, lw=0, zorder=0, label='clipped edges')
-    ax1.axvspan(wave.max() - CLIP_WAVE_RED_RANGE, wave.max(), color='lightcoral', alpha=0.25, lw=0, zorder=0)
+    ax1.axvspan(wave.min(), wave.min() + CLIP_WAVE_BLUE_RANGE, color='grey', alpha=0.25, lw=0, zorder=0, label='clipped edges')
+    ax1.axvspan(wave.max() - CLIP_WAVE_RED_RANGE, wave.max(), color='grey', alpha=0.25, lw=0, zorder=0)
     if mask is not None:
         ax1.fill_between(wave, 0, 1, where=(mask & MASK_LOWTELL) != 0, step='mid', transform=shade, color='blue', alpha=0.3, lw=0,
                          zorder=0, label=f'low telluric transmission < {TELL_MIN:g}')
         ax1.fill_between(wave, 0, 1, where=(mask & MASK_SKYLINE) != 0, step='mid', transform=shade, color='orange', alpha=0.3, lw=0,
                          zorder=0, label=fr'strong skyline (> {SKY_NSIG:g}$\sigma$)')
+        ax1.fill_between(wave, 0, 1, where=(mask & MASK_BADPIX) != 0, step='mid', transform=shade, color='red', alpha=0.5, lw=0,
+                         zorder=0, label='no good pixels')
     ax1.legend(fontsize=9, loc='upper left')
 
     # Bottom: as written

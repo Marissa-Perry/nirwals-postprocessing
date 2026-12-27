@@ -36,8 +36,6 @@ lightspeed = 3e8         # [m / s]
 mirror_collecting_area = ((11 / 2)**2 * np.pi) - ((3 / 2)**2 * np.pi)   # [m^2]
 # grating dispersion [nm/pixel]
 dispersion_map = {37.0: 0.06869, 29.5: 0.07449, 25.0: 0.07795, 50.0: 0.05529}
-# rounded grating angle and associated tags
-GA_tag = {25.0: 'GA25', 29.5: 'GA295', 37.0: 'GA37', 50.0: 'GA50'}
 # throughput smoothing spline: follows residual instrumental features but not stellar lines
 throughput_spline_lam = 1e6
 
@@ -115,7 +113,7 @@ def compute_throughput(spec_phot_obs, spec_phot_name,
         'wave': wave_cut, 
         'throughput': throughput,
         'GA': GA, 
-        'ga_tag': GA_tag.get(ga_r, f'GA{ga_r:g}'),
+        'ga_tag': f'GA{ga_r:.1f}',
         'std_name': std['object'], 
         'obs_name': spec_phot_obs['object'],
         'cfw': spec_phot_obs['cfw'],

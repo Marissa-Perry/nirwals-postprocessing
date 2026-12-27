@@ -50,5 +50,6 @@ Description of optional arguments:
 - `--specphot-polyorder`: Continuum polynomial order for the star-model telluric fit (for stellar template, using its Rayner+2009 reference spectrum).
 - `--target-polyorder`: Continuum polynomial order for the poly-model telluric fit, used when no telluric standard is given.
 - `--plot-reduced-spectra`: Diagnostic plots of the raw, continuum fit, and reduced spectra from the previous reduction step for every fiber in the observation.
+- `--clip-badpix`: Identifies any unmasked bad pixels and masks them. Searches for isolated pixels with >50-sigma from smoothed windows across each fiber spectrum.
 
 Unless `--no-dithers` is passed, multiple science target exposures found for YYYYMMDD are treated as dithers. The dither offset pattern used for combination is read from `data/IFU/dither_pattern.csv`. This file must be edited directly to setup a different dither pattern.
