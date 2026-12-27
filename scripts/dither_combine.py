@@ -33,8 +33,8 @@ GAUSSIAN_SIGMA_PIXELS = 1.1 / OUT_ARCSEC_PER_PIXEL
 RLIM_PIXELS = 1.5 / OUT_ARCSEC_PER_PIXEL
 
 # clipping edges of data
-CLIP_WAVE_BLUE_RANGE = 150  # [A]
-CLIP_WAVE_RED_RANGE = 150   # [A]
+CLIP_WAVE_BLUE_RANGE = 115  # [A]
+CLIP_WAVE_RED_RANGE = 190   # [A]
 
 
 def clip_edges_mask(wave, blue_wav_clip=CLIP_WAVE_BLUE_RANGE, red_wav_clip=CLIP_WAVE_RED_RANGE):
@@ -300,6 +300,10 @@ def plot_coadded_spectrum(combined, flux_1d, sigma_1d, obs_date, savepath=plot_d
     keep = clip_edges_mask(wave)
     donotuse = (mask & MASK_DONOTUSE) != 0 if mask is not None else np.zeros(wave.size, dtype=bool)
     flux_out = np.where(keep & ~donotuse, flux_1d, np.nan)
+    badpix = (mask & MASK_BADPIX) != 0 if mask is not None else np.zeros(wave.size, dtype=bool)
+    # wavelengths with data in the co-add
+    data = np.flatnonzero(np.isfinite(flux_1d) & ~badpix)
+    badpix[:data[0]] = badpix[data[-1] + 1:] = False
 
     fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(8, 6), sharex=True, gridspec_kw={'hspace': 0})
     if extract_info is not None:
@@ -307,8 +311,6 @@ def plot_coadded_spectrum(combined, flux_1d, sigma_1d, obs_date, savepath=plot_d
         if extract_info.get('radius') is not None:
             title += f', reff = {extract_info["radius"]:.1f}"'
         ax1.set_title(title, fontsize=12, pad=15)
-
-    # Top: before clipping and masking
     ax1.step(wave, flux_1d, where='mid', color='black', linewidth=0.5, zorder=2)
     ax1.fill_between(wave, flux_1d - sigma_1d, flux_1d + sigma_1d, step='mid', color='grey', alpha=0.6, zorder=1)
     shade = ax1.get_xaxis_transform()
@@ -317,27 +319,26 @@ def plot_coadded_spectrum(combined, flux_1d, sigma_1d, obs_date, savepath=plot_d
     if mask is not None:
         ax1.fill_between(wave, 0, 1, where=(mask & MASK_LOWTELL) != 0, step='mid', transform=shade, color='blue', alpha=0.3, lw=0,
                          zorder=0, label=f'low telluric transmission < {TELL_MIN:g}')
-        ax1.fill_between(wave, 0, 1, where=(mask & MASK_SKYLINE) != 0, step='mid', transform=shade, color='orange', alpha=0.3, lw=0,
+        ax1.fill_between(wave, 0, 1, where=(mask & MASK_SKYLINE) != 0, step='mid', transform=shade, color='orange', alpha=0.2, lw=0,
                          zorder=0, label=fr'strong skyline (> {SKY_NSIG:g}$\sigma$)')
-        ax1.fill_between(wave, 0, 1, where=(mask & MASK_BADPIX) != 0, step='mid', transform=shade, color='red', alpha=0.5, lw=0,
+    if badpix.any():
+        ax1.fill_between(wave, 0, 1, where=badpix, step='mid', transform=shade, color='red', alpha=0.3, lw=0,
                          zorder=0, label='no good pixels')
-    ax1.legend(fontsize=9, loc='upper left')
-
-    # Bottom: as written
+    ax1.legend(fontsize=8, loc='upper left')
+    
     ax2.step(wave, flux_out, where='mid', color='black', linewidth=0.5, zorder=2)
-    ax2.fill_between(wave, flux_out - sigma_1d, flux_out + sigma_1d, step='mid', color='grey', alpha=0.6, zorder=1)
+    ax2.fill_between(wave, flux_out - sigma_1d, flux_out + sigma_1d, step='mid', color='grey', alpha=0.4, zorder=1)
     ax2.set_xlabel(r'Observed Wavelength [$\AA$]', fontsize=13, labelpad=15)
     fig.supylabel(fr'$f_\lambda$ [{bunit}]', fontsize=13, x=0.0)
 
     finite = flux_out[np.isfinite(flux_out)]
     if finite.size:
         lo, hi = np.percentile(finite, [1, 99])
-        pad = 1.1 * (hi - lo)
-        # extra 10% headroom for the legend
-        top = hi + pad + 0.1 * (hi - lo + 2 * pad)
+        pad = 1.3 * (hi - lo)
+        top = hi + pad + 0.1 * (hi - lo + 2 * pad) # extra top padding for legend
         ax1.set_ylim(lo - pad, top)
         ax2.set_ylim(lo - pad, top)
-    ax2.set_xlim(wave.min(), wave.max())
+    ax2.set_xlim(wave[data[0]], wave[data[-1]])
 
     if savepath:
         save_dir = os.path.join(str(savepath), obs_date)
