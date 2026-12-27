@@ -442,7 +442,7 @@ def write_combined_outputs(combined, obs_date, label, throughput_file, n_coadd_f
     """
     Write the combined data product (per-fiber spectra as the primary product,
     cube as a secondary) plus a quick-look 1D.
-    label: name of the outputs and plots (<obs_date>_GA<grating tilt>).
+    label: name of the outputs and plots (<obs_date>_GA<dd.d>, grating tilt in degrees).
     n_coadd_fibers: co-add this many brightest fibers per exposure instead of those with median SNR > 3.
     """
     x, y = combined['x_arcsec'], combined['y_arcsec']
